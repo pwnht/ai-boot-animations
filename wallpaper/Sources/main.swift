@@ -6,9 +6,14 @@ import AVFoundation
 final class WallpaperWindow: NSWindow {
     let player: AVQueuePlayer
     var looper: AVPlayerLooper?
+    let playerLayer: AVPlayerLayer
+    private var readyWatch: NSKeyValueObservation?
+    private var readyTimeout: DispatchWorkItem?
+    var closeGeneration = 0   // 第几次关闭淡出把它收进去的；淡出回调只收自己那一批
 
     init(screen: NSScreen, url: URL) {
         player = AVQueuePlayer()
+        playerLayer = AVPlayerLayer(player: player)
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         setFrame(screen.frame, display: true)
         level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)))
@@ -21,7 +26,7 @@ final class WallpaperWindow: NSWindow {
 
         let view = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
         view.wantsLayer = true
-        let layer = AVPlayerLayer(player: player)
+        let layer = playerLayer
         layer.videoGravity = .resizeAspectFill
         layer.frame = view.bounds
         layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
@@ -33,7 +38,33 @@ final class WallpaperWindow: NSWindow {
         looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
     }
 
+    // 首帧能画出来后回调一次；视频一直没就绪也会在超时后回调，免得切换卡住。
+    // timeout 为 nil：一直等首帧（底下有旧画面垫着时用，解码再慢也不淡入黑窗口）
+    func whenReady(timeout: TimeInterval? = 5, _ done: @escaping () -> Void) {
+        var fired = false
+        let fire = { [weak self] in
+            guard !fired else { return }
+            fired = true
+            self?.readyWatch = nil
+            self?.readyTimeout?.cancel()
+            self?.readyTimeout = nil
+            done()
+        }
+        if let timeout = timeout {
+            let timeoutItem = DispatchWorkItem(block: fire)
+            readyTimeout = timeoutItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: timeoutItem)
+        }
+        // .initial：注册时已经就绪也会马上回调，不会漏掉检查和注册之间变成就绪的那一刻
+        readyWatch = playerLayer.observe(\.isReadyForDisplay, options: [.initial]) { layer, _ in
+            if layer.isReadyForDisplay { DispatchQueue.main.async(execute: fire) }
+        }
+    }
+
     func shutdown() {
+        readyWatch = nil
+        readyTimeout?.cancel()
+        readyTimeout = nil
         player.pause()
         looper?.disableLooping()
         looper = nil
@@ -361,7 +392,8 @@ enum Store {
     }
 
     // 一次操作只提交一次，即使系统同时修改配置、写后核对失败，也不抢写第二遍。
-    static func update(_ actions: [Kind: Action], uninstalling: Bool = false) throws {
+    // recolorDock = false：菜单里开关壁纸时用，不重启 Dock（重启会放出最小化的窗口），菜单栏字色可能暂时不对。
+    static func update(_ actions: [Kind: Action], uninstalling: Bool = false, recolorDock: Bool = true) throws {
         try migratePreferences()
         let records = try backups()
         let restoring = actions.values.allSatisfy(\.restoring)
@@ -385,11 +417,12 @@ enum Store {
             throw Problem("\(unsupported)（Index.plist：\(error.localizedDescription)；待恢复 \(pending.joined(separator: "、"))）")
         }
         try updateIndex(actions, uninstalling: uninstalling, before: before, at: url, backups: records,
-                        save: { try persist($0, key: backupKey) }, reload: restart)
+                        save: { try persist($0, key: backupKey) }, reload: restart, recolorDock: recolorDock)
     }
 
     static func updateIndex(_ actions: [Kind: Action], uninstalling: Bool, before: Data, at url: URL,
-                            backups: Plist, save: (Plist) throws -> Void, reload: (String) throws -> Void) throws {
+                            backups: Plist, save: (Plist) throws -> Void, reload: (String) throws -> Void,
+                            recolorDock: Bool = true) throws {
         var records = backups
         guard var root = (try? decode(before)) as? Plist else { throw Problem(unsupported) }
         let positions = try entries(root)
@@ -478,7 +511,8 @@ enum Store {
         if wallpaperReloadPending && (!changed.isEmpty || failures.isEmpty) {
             try reload("WallpaperAgent")
             wallpaperReloadPending = false
-            if dockRecolorPending {
+            // 菜单操作（recolorDock = false）不消费：留给下次允许重启 Dock 的写入（启动、恢复/卸载）
+            if dockRecolorPending && recolorDock {
                 dockRecolorPending = false
                 // macOS 26 浅色模式下 Dock 会沿用旧底图的菜单栏配色；配色刷新失败只记日志。
                 if #available(macOS 26, *) {
@@ -589,6 +623,11 @@ enum ScreenSaverSwitch {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var windows: [WallpaperWindow] = []
+    var fadingOut: [WallpaperWindow] = []   // 叠化中垫在底下的旧画面，等新视频完全显出后再关掉
+    var closing: [WallpaperWindow] = []     // 关闭壁纸时正在淡出的窗口
+    var closeGeneration = 0
+    var commitPending = false               // 叠化还没写系统底图；写完后的 98% 停留期不算
+    var switchToken = 0
     var statusItem: NSStatusItem!
     var enableItem: NSMenuItem!
     var pauseItem: NSMenuItem!
@@ -635,6 +674,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         waitingToQuit = true
+        switchToken += 1; commitPending = false   // 作废还没提交的叠化，免得退出前又写一次首帧
         return videoBusy ? .terminateLater : .terminateNow
     }
 
@@ -695,25 +735,94 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windows.forEach { $0.orderBack(nil) }
     }
 
-    func tearDown() { windows.forEach { $0.shutdown() }; windows = []; windowLayout = nil }
+    func tearDown() {
+        switchToken += 1
+        (windows + fadingOut + closing).forEach { $0.shutdown() }
+        windows = []; fadingOut = []; closing = []; windowLayout = nil; commitPending = false
+    }
 
-    func applyDesktop(migrateSaver: Bool = false) {
+    // 换动画 / 开启壁纸：旧画面先垫在底下盖住桌面，新视频透明叠在上面，首帧就绪后淡入到 98%，
+    // 关掉旧画面后才 commit（换系统底图），1.5 秒后补满并设回不透明。
+    // 停在 98%：窗口完全不透明时系统不会按新底图刷新菜单栏字色；2% 透出的重载放大动画肉眼看不到。
+    func crossfade(duration: TimeInterval = 0.5, then commit: (() -> Void)? = nil) {
+        guard let url = anim.videoURL else { return }
+        switchToken += 1
+        let token = switchToken
+        commitPending = commit != nil
+        if !closing.isEmpty {
+            // 关闭淡出途中又开启：把还在淡出的画面拉回来垫底
+            // 用零时长动画盖掉还在进行的淡出动画，直接设 alphaValue 会被它覆盖回去
+            // 先移出 closing 再盖动画：旧淡出的回调就算同步触发，也不会把它们收掉
+            let rescued = closing
+            closing = []; fadingOut += rescued
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0
+                rescued.forEach { $0.animator().alphaValue = 0.98 }
+            }
+        }
+        if fadingOut.isEmpty {
+            // 已经显出来的画面作为这次垫底；还没开始淡入的（透明）直接作废
+            windows.filter { $0.alphaValue <= 0 }.forEach { $0.shutdown() }
+            fadingOut = windows.filter { $0.alphaValue > 0 }
+        } else {
+            // 上一次叠化还没完成：还没盖满的新窗口作废，原来垫底的旧画面继续垫着，桌面不会闪出来
+            windows.forEach { $0.shutdown() }
+        }
+        let screens = NSScreen.screens
+        windowLayout = Self.layout(screens)
+        let fresh = screens.map { WallpaperWindow(screen: $0, url: url) }
+        for w in fresh {
+            w.isOpaque = false
+            w.alphaValue = 0
+            w.orderFrontRegardless()
+        }
+        windows = fresh
+        let play = enabled && !userPaused && !screensAsleep
+        fresh.forEach { play ? $0.player.play() : $0.player.pause() }
+
+        var pending = fresh.count
+        let start = { [weak self] in
+            guard let self = self, token == self.switchToken else { return }
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = duration
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                fresh.forEach { $0.animator().alphaValue = 0.98 }
+            }, completionHandler: { [weak self] in
+                guard let self = self, token == self.switchToken else { return }
+                self.fadingOut.forEach { $0.shutdown() }
+                self.fadingOut = []
+                self.commitPending = false
+                commit?()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                    guard let self = self, token == self.switchToken else { return }
+                    fresh.forEach { $0.alphaValue = 1; $0.isOpaque = true }
+                }
+            })
+        }
+        if fresh.isEmpty { start(); return }
+        // 有旧画面垫着：等到首帧真的出来再淡入；没有可垫的（从关闭打开、新接的屏）才 5 秒兜底
+        let wait: TimeInterval? = fadingOut.isEmpty ? 5 : nil
+        for w in fresh {
+            w.whenReady(timeout: wait) { pending -= 1; if pending == 0 { start() } }
+        }
+    }
+
+    func applyDesktop(migrateSaver: Bool = false, recolorDock: Bool = true) {
         do {
             var actions: [Kind: Store.Action] = [.desktop: .apply(try StillWallpaper.choice(anim))]
             if migrateSaver, let target = try? ScreenSaverSwitch.choice() {
                 actions[.idle] = .migrate(target)
             }
-            try Store.update(actions)
+            try Store.update(actions, recolorDock: recolorDock)
             desktopError = nil
         } catch { desktopError = error.localizedDescription }
     }
 
     func refresh() {
         if enabled && windows.isEmpty { buildWindows() }
-        if !enabled { tearDown() }
         let play = enabled && !userPaused && !screensAsleep
-        windows.forEach { play ? $0.player.play() : $0.player.pause() }
-        enableItem.state = enabled ? .on : .off
+        (windows + fadingOut).forEach { play ? $0.player.play() : $0.player.pause() }
+        enableItem.title = enabled ? "关闭壁纸" : "启用壁纸"
         pauseItem.title = userPaused ? "继续播放" : "暂停"
         pauseItem.isHidden = !enabled
         for (a, it) in animItems { it.state = a == anim ? .on : .off }
@@ -726,14 +835,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return false
     }
 
+    // 菜单里开关壁纸：关闭时视频淡出并换回原来的系统壁纸，开启时换成首帧再淡入。
+    // 两个方向都不重启 Dock（重启会把最小化的窗口全放出来），浅色模式下菜单栏字色可能要等注销后才跟上。
     @objc func toggleEnabled() {
         enabled.toggle()
-        if enabled { userPaused = false; applyDesktop() }
-        else {
-            do { try Store.update([.desktop: .restore]); desktopError = nil }
-            catch { desktopError = error.localizedDescription }
+        if enabled {
+            userPaused = false
+            // 先让视频盖着原壁纸淡入，完全盖住后再换底图，系统重载壁纸的放大动画被挡在后面
+            crossfade { [weak self] in self?.applyDesktop(recolorDock: false) }
+        } else {
+            // 换回原图前先让视频不再完全不透明，系统才会按原图重新给菜单栏取色；
+            // 下一轮主循环再换，确保窗口属性已经交给系统
+            // 立刻作废还没完成的叠化：免得它的回调先写首帧、或把窗口改回完全不透明
+            switchToken += 1; commitPending = false
+            let token = switchToken
+            (windows + fadingOut).forEach { $0.isOpaque = false; $0.alphaValue = min($0.alphaValue, 0.98) }
+            CATransaction.flush()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                // 这一瞬间又被打开、或已经在退出（退出时自己会恢复）：不再换回原图
+                guard let self = self, token == self.switchToken, !self.waitingToQuit else { return }
+                do { try Store.update([.desktop: .restore], recolorDock: false); self.desktopError = nil }
+                catch { self.desktopError = error.localizedDescription }
+                self.fadeOutAll()
+            }
         }
         refresh()
+    }
+
+    func fadeOutAll(duration: TimeInterval = 0.5) {
+        switchToken += 1; commitPending = false   // 作废还没完成的叠化和它的 commit
+        let all = windows + fadingOut + closing
+        // 从没显出来过的窗口直接收掉，免得重新开启时被拉回来先盖住旧画面
+        all.filter { $0.alphaValue <= 0 }.forEach { $0.shutdown() }
+        let going = all.filter { $0.alphaValue > 0 }
+        closeGeneration += 1
+        let generation = closeGeneration
+        windows = []; fadingOut = []; closing = going; windowLayout = nil
+        going.forEach { $0.isOpaque = false; $0.player.pause(); $0.closeGeneration = generation }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = duration
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            going.forEach { $0.animator().alphaValue = 0 }
+        }, completionHandler: { [weak self] in
+            // 淡出途中被重新开启拉回去垫底的窗口不归这里收
+            guard let self = self else { going.forEach { $0.shutdown() }; return }
+            let mine = going.filter { w in w.closeGeneration == generation && self.closing.contains { $0 === w } }
+            mine.forEach { $0.shutdown() }
+            self.closing.removeAll { w in mine.contains { $0 === w } }
+        })
     }
     @objc func togglePause() { userPaused.toggle(); refresh() }
 
@@ -741,9 +890,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let raw = sender.representedObject as? String, let a = Animation(rawValue: raw), a != anim || !enabled else { return }
         anim = a
         Store.prefs.set(a.rawValue, forKey: "animation")
-        if enabled { tearDown() }
-        if !enabled { enabled = true; userPaused = false }
-        applyDesktop()
+        if !enabled { enabled = true; userPaused = false }   // 已开着时保留用户的暂停
+        // 和开启壁纸同一条路：新视频淡入盖住桌面后才换系统底图
+        crossfade { [weak self] in self?.applyDesktop(recolorDock: false) }
         refresh()
     }
 
@@ -797,7 +946,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             guard let state = try ScreenSaverSwitch.status() else { throw Problem(Store.unsupported) }
             let action: Store.Action = state == .off ? .apply(try ScreenSaverSwitch.choice()) : .restore
-            try Store.update([.idle: action])
+            try Store.update([.idle: action], recolorDock: false)   // 菜单操作不重启 Dock，也不消费开关壁纸留下的配色待办
             saverError = nil
         } catch {
             saverError = error.localizedDescription
@@ -821,13 +970,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var windowLayout: [ScreenKey]?
     @objc func screensChanged() {
         guard !waitingToQuit, enabled else { return }
-        let screens = NSScreen.screens, layout = Self.layout(screens)
-        applyDesktop()
+        let layout = Self.layout(NSScreen.screens)
         if windowLayout != layout {
-            tearDown()
-            buildWindows(screens)
-            refresh()
-        }
+            // 屏幕布局变了：按新布局叠化建窗，盖满后再写底图（同开启壁纸的顺序）
+            crossfade { [weak self] in self?.applyDesktop(recolorDock: false) }
+        } else if !commitPending {
+            applyDesktop(recolorDock: false)
+        }   // 叠化还没写底图：等它自己的 commit，不在旧画面完全不透明时提前写
     }
     @objc func sleep() { screensAsleep = true; refresh() }
     @objc func wake() { screensAsleep = false; refresh() }

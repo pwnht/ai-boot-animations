@@ -31,7 +31,8 @@ func runRestoreTests() throws {
         ["AllSpacesAndDisplays": global, "SystemDefault": template]
     }
     func run(_ root: Plist, _ backups: Plist = [:], actions: [Kind: Store.Action] = both,
-             uninstall: Bool = true, concurrent: Plist? = nil, failDock: Bool = false, onReload: ((URL) throws -> Void)? = nil) throws
+             uninstall: Bool = true, concurrent: Plist? = nil, failDock: Bool = false, recolorDock: Bool = true,
+             onReload: ((URL) throws -> Void)? = nil) throws
         -> (root: Plist, records: Plist, reloads: [String], saves: Int, error: String?) {
         let snapshot = try Store.encode(root)
         try (concurrent.map(Store.encode) ?? snapshot).write(to: url)
@@ -42,7 +43,7 @@ func runRestoreTests() throws {
                 reloads.append(process)
                 if failDock && process == "Dock" { throw Problem("模拟 Dock 已退出") }
                 if reloads.count == 1 { try onReload?(url) }
-            })
+            }, recolorDock: recolorDock)
         } catch { failure = error.localizedDescription }
         let result = try Store.decode(Data(contentsOf: url)) as! Plist
         return (result, records, reloads, saves, failure)
@@ -315,6 +316,23 @@ func runRestoreTests() throws {
 
         let retry = try run(first.root, rejected.records, actions: actions, uninstall: false)
         try check(retry.error == nil && retry.reloads == desktopReloads && retry.saves == 0, "校验失败后应保留待重载状态")
+    }
+    test("菜单里开启壁纸（原图换首帧、recolorDock=false）不重启 Dock") {
+        let r = try run(index(["Desktop": section(original)], [:]), actions: [.desktop: .apply(new)],
+                        uninstall: false, recolorDock: false)
+        try check(r.error == nil && r.reloads == ["WallpaperAgent"] && r.saves == 1, "菜单开启却重启了 Dock：\(r.reloads) \(r.error ?? "")")
+    }
+    test("启动时写盘后重载失败，菜单操作重试成功也不重启 Dock；之后允许时再补") {
+        let actions: [Kind: Store.Action] = [.desktop: .apply(new)]
+        let message = "模拟 WallpaperAgent 重载失败"
+        let first = try run(index(["Desktop": section(original)], [:]), actions: actions, uninstall: false,
+                            onReload: { _ in throw Problem(message) })
+        try check(first.error == message && first.saves == 1, "未建立待重载状态")
+        let menu = try run(first.root, first.records, actions: actions, uninstall: false, recolorDock: false)
+        try check(menu.error == nil && menu.reloads == ["WallpaperAgent"], "菜单操作消费了 Dock 待办：\(menu.reloads) \(menu.error ?? "")")
+        // 首帧互换本身不需要重启 Dock，能重启说明是菜单操作留下的待办被补上
+        let later = try run(menu.root, menu.records, actions: [.desktop: .apply(old)], uninstall: false)
+        try check(later.error == nil && later.reloads == desktopReloads, "允许重启 Dock 的写入没有补刷待办：\(later.reloads) \(later.error ?? "")")
     }
     var failures = 0
     for (name, test) in tests {
