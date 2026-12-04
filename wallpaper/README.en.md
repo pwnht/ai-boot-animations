@@ -75,7 +75,14 @@ If the app is missing, shutdown fails or a location cannot be verified, the scri
 
 ## Windows users
 
-There is no Windows version yet. You can download the four loop videos directly, **for personal use as a wallpaper on your own computer only**:
+There is no Windows version yet, mainly because:
+
+- **It is built on macOS-only features.** Placing the video under the desktop icons, editing the system wallpaper configuration, the screen saver, the menu bar icon and its text color all rely on macOS itself. Windows has no equivalents, so a Windows version would mean a full rewrite.
+- **Windows has no official, stable way to draw behind the desktop icons.** A live wallpaper has to sit in the layer between the wallpaper and the icons. On macOS that layer's behavior has been worked out on real machines; on Windows there is no supported API, existing live wallpaper apps rely on undocumented tricks, and a system update can break them.
+- **Every Windows setup is different.** Windows 10 vs 11, different updates, multiple displays, display scaling, graphics drivers and desktop organizer or customization tools all affect that layer. Something that works on one PC can show a black screen, cover the desktop icons, or fail to bring back the original wallpaper on another.
+- **If it goes wrong, it is your computer that suffers.** This app edits system wallpaper settings directly, and the Mac version went through several rounds of real-machine testing just for "install → uninstall and fully restore". We cannot guarantee a Windows version would be stable and uninstall cleanly on every PC, so we would rather not ship one.
+
+Windows already has mature live wallpaper apps that can play the loop videos below. You can download the four videos directly, **for personal use as a wallpaper on your own computer only**:
 
 | Animation | Download |
 |---|---|
