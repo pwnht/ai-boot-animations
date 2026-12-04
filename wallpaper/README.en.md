@@ -1,6 +1,6 @@
 # AI Wallpaper · Live Desktop Wallpaper & Screen Saver for macOS
 
-[中文](README.md) | English
+[中文](README.md) | English · [macOS](#installation) | [Windows](#windows-users)
 
 > Part of the [ai-boot-animations](../README.en.md) collection. Turns the looping segments of the [Claude](../claude/README.en.md), [GPT](../codex/README.en.md), [Gemini](../antigravity/README.en.md), and [DeepSeek](../deepseek/README.en.md) boot animations into a macOS live desktop wallpaper with an accompanying screen saver plugin.
 

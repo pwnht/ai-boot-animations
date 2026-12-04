@@ -1,6 +1,6 @@
 # AI Wallpaper · AI 动态壁纸与屏保
 
-中文 | [English](README.en.md)
+中文 | [English](README.en.md) · [macOS](#安装) | [Windows](#windows-用户)
 
 > 属于 [ai-boot-animations](../README.md) 合集，将 [Claude](../claude/)、[GPT](../codex/)、[Gemini](../antigravity/)、[DeepSeek](../deepseek/) 四段开机动画的循环段做成 macOS 动态桌面壁纸，并附带系统屏保插件。
 
