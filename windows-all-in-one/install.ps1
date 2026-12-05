@@ -65,13 +65,19 @@ foreach ($k in $releases.Keys) {
       # 旧安装补图：视频一个都不动，只加这张图。本地 intro.mp4 跟包里的一模一样（没换过的原版视频）才补，
       # 换过开屏视频的不补：图是原版开屏的最后一帧，配不上自换的视频
       $localIntro = Join-Path $dst 'intro.mp4'
-      if ((Get-FileHash $localIntro -Algorithm SHA256).Hash -ne (Get-FileHash (Join-Path $assets.FullName 'intro.mp4') -Algorithm SHA256).Hash) {
-        try { Set-Content $skipMark "$($r.tag)|$((Get-FileHash $localIntro -Algorithm SHA256).Hash)" } catch { }
+      $localHash = (Get-FileHash $localIntro -Algorithm SHA256).Hash
+      if ($localHash -ne (Get-FileHash (Join-Path $assets.FullName 'intro.mp4') -Algorithm SHA256).Hash) {
+        try { Set-Content $skipMark "$($r.tag)|$localHash" } catch { }
         throw "本地的 intro.mp4 跟 $($r.tag) 里的不一样（换过开屏视频，或者是更早版本的视频），不补图"
       }
-      Copy-Item $stillSrc $dst -Force
-      # 程序看到 intro.mp4 比图新 2 秒以上就当换过视频、不用图；内容已经核对一致，把图的时间对齐到本地视频
-      (Get-Item (Join-Path $dst 'intro-last.png')).LastWriteTimeUtc = (Get-Item $localIntro).LastWriteTimeUtc
+      # 程序看到 intro.mp4 比图新 2 秒以上就当换过视频、不用图；内容已经核对一致，把图的时间对齐到本地视频。
+      # 先在临时名上对齐好再改成正式名：中途失败不会留下一张用不了、下次又不再补的图
+      $part = Join-Path $dst 'intro-last.png.part'
+      try {
+        Copy-Item $stillSrc $part -Force
+        (Get-Item $part).LastWriteTimeUtc = (Get-Item $localIntro).LastWriteTimeUtc
+        Move-Item $part (Join-Path $dst 'intro-last.png') -Force
+      } finally { Remove-Item $part -Force -ErrorAction SilentlyContinue }
       Remove-Item $skipMark -Force -ErrorAction SilentlyContinue
     }
   } catch {
