@@ -4,6 +4,16 @@
 
 [![License: GPL-3.0](https://img.shields.io/github/license/wynneceles/ai-boot-animations?color=blue)](LICENSE) [![Release](https://img.shields.io/github/v/release/wynneceles/ai-boot-animations?label=release)](https://github.com/wynneceles/ai-boot-animations/releases/latest) ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black?logo=apple) ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4) [![Stars](https://img.shields.io/github/stars/wynneceles/ai-boot-animations?style=flat&color=yellow&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZD0iTTEyIDIuOGwyLjcgNS42IDYuMS45LTQuNCA0LjMgMSA2LjFMMTIgMTYuOGwtNS40IDIuOSAxLTYuMS00LjQtNC4zIDYuMS0uOXoiIGZpbGw9Im5vbmUiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPg==)](https://github.com/wynneceles/ai-boot-animations/stargazers)
 
+<p align="center">
+  <a href="#install-mac"><img src="docs/buttons/mac.en.svg" alt="Install on macOS" height="40"></a>
+  &nbsp;&nbsp;
+  <a href="#install-windows"><img src="docs/buttons/windows.en.svg" alt="Install on Windows" height="40"></a>
+  &nbsp;&nbsp;
+  <a href="#install-linux"><img src="docs/buttons/linux.en.svg" alt="Install on Linux" height="40"></a>
+  <br>
+  <sub>Click a button to jump to the install section below; copy the command from the top-right corner of the code block</sub>
+</p>
+
 Add boot animations to AI desktop apps on macOS and Windows: whenever you open an app, an intro animation plays over its window, then fades out to reveal the real UI underneath, leaving a translucent animated background. Each animation is a standalone lightweight helper that **never modifies the app itself** and can be uninstalled in one click at any time.
 
 | App | Animation | Install |
@@ -13,8 +23,8 @@ Add boot animations to AI desktop apps on macOS and Windows: whenever you open a
 | **Antigravity** (Google's AI coding tool) | Twin-blade Gemini girl: glowing line art → starlight at the blade tips → twin blades clashing, with sound effects, English voiceover, and subtitles; adjustable via the ✦ menu bar icon, can be installed alongside the Claude and GPT editions; available for macOS and Windows | [antigravity/](antigravity/README.en.md) |
 | **DeepSeek Harness** (DeepSeek's AI coding tool) | Deep-sea archer whale girl: glowing line art → leaping out of the sea and drawing a bow at the moon → arrow streaking past with a trail of light → opening eyes beneath the moon, with sound effects, English voiceover, and subtitles; adjustable via the 🐟 menu bar icon, can be installed alongside the Claude, GPT, and Gemini editions; available for macOS and Windows | [deepseek/](deepseek/README.en.md) |
 | **macOS All-in-One** | Combines all animation menu bar controls under a single ✨ icon; migrates settings from standalone editions during install and asks whether to uninstall them | [mac-all-in-one/](mac-all-in-one/README.en.md) |
-| **Windows All-in-One** | One tray icon runs all four animations (Claude, ChatGPT, Antigravity, DeepSeek Harness); migrates settings from standalone editions during install and asks whether to uninstall them; one-line install (PowerShell): `[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://raw.githubusercontent.com/wynneceles/ai-boot-animations/main/windows-all-in-one/web-install.ps1 \| iex` | [windows-all-in-one/](windows-all-in-one/) |
-| **AI Wallpaper** (macOS only) | Turns the loop segments of all four boot animations into a live desktop wallpaper with a companion screen saver plugin (desktop and screen saver selectable independently); one-line install: `curl -fsSL https://raw.githubusercontent.com/wynneceles/ai-boot-animations/main/wallpaper/web-install.sh \| zsh` | [wallpaper/](wallpaper/README.en.md) |
+| **Windows All-in-One** | One tray icon runs all four animations (Claude, ChatGPT, Antigravity, DeepSeek Harness); migrates settings from standalone editions during install and asks whether to uninstall them; one-line install in [Install](#install-windows) below | [windows-all-in-one/](windows-all-in-one/) |
+| **AI Wallpaper** (macOS only) | Turns the loop segments of all four boot animations into a live desktop wallpaper with a companion screen saver plugin (desktop and screen saver selectable independently); one-line install in [Install](#install-mac) below | [wallpaper/](wallpaper/README.en.md) |
 
 More animations coming soon.
 
@@ -26,17 +36,68 @@ More animations coming soon.
 
 ![DeepSeek boot animation preview](deepseek/docs/preview.jpg)
 
-## Quick Install (Claude as an example)
+## Install
 
+<a id="install-mac"></a>
 ### macOS
 
 Requires macOS 13 or later (both Apple Silicon and Intel are supported). Open Terminal, paste this line, and press Return:
+
+<details open>
+<summary>Claude</summary>
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/wynneceles/ai-boot-animations/main/claude/web-install.sh | zsh
 ```
 
 It installs in seconds, adds ✨ to the right side of your menu bar (to the left of the battery icon), and opens the settings window. No Xcode installation required.
+
+</details>
+
+<details>
+<summary>ChatGPT/Codex</summary>
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wynneceles/ai-boot-animations/main/codex/web-install.sh | zsh
+```
+
+</details>
+
+<details>
+<summary>Antigravity (Gemini)</summary>
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wynneceles/ai-boot-animations/main/antigravity/web-install.sh | zsh
+```
+
+</details>
+
+<details>
+<summary>DeepSeek Harness</summary>
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wynneceles/ai-boot-animations/main/deepseek/web-install.sh | zsh
+```
+
+</details>
+
+<details>
+<summary>macOS All-in-One</summary>
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wynneceles/ai-boot-animations/main/mac-all-in-one/web-install.sh | zsh
+```
+
+</details>
+
+<details>
+<summary>AI Wallpaper</summary>
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wynneceles/ai-boot-animations/main/wallpaper/web-install.sh | zsh
+```
+
+</details>
 
 <details>
 <summary>Want to build from source?</summary>
@@ -51,17 +112,68 @@ cd ai-boot-animations/claude
 
 </details>
 
+<a id="install-windows"></a>
 ### Windows 10 / 11
 
 Open PowerShell (search for PowerShell in the Start menu), paste this line, and press Enter:
+
+<details open>
+<summary>Claude</summary>
 
 ```powershell
 [Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://raw.githubusercontent.com/wynneceles/ai-boot-animations/main/claude/windows/web-install.ps1 | iex
 ```
 
-If `raw.githubusercontent.com` is unreachable, replace the URL with `https://cdn.jsdelivr.net/gh/wynneceles/ai-boot-animations@main/claude/windows/web-install.ps1`.
+</details>
 
-It downloads about 48 MB, compiles locally with Windows' built-in compiler (no SDK needed), and installs to **the non-system drive with the most free space** (e.g. `D:\AIBootAnimations\ClaudeBootAnimation`; it only falls back to C: if C: is the only drive. To pick a custom path, run `$env:CBA_DIR='E:\SomeFolder'` first, then paste the install command). Once done, ✨ appears in the bottom-right system tray and the settings window opens.
+<details>
+<summary>ChatGPT/Codex</summary>
+
+```powershell
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://raw.githubusercontent.com/wynneceles/ai-boot-animations/main/codex/windows/web-install.ps1 | iex
+```
+
+</details>
+
+<details>
+<summary>Antigravity (Gemini)</summary>
+
+```powershell
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://raw.githubusercontent.com/wynneceles/ai-boot-animations/main/antigravity/windows/web-install.ps1 | iex
+```
+
+</details>
+
+<details>
+<summary>DeepSeek Harness</summary>
+
+```powershell
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://raw.githubusercontent.com/wynneceles/ai-boot-animations/main/deepseek/windows/web-install.ps1 | iex
+```
+
+</details>
+
+<details>
+<summary>Windows All-in-One</summary>
+
+```powershell
+[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://raw.githubusercontent.com/wynneceles/ai-boot-animations/main/windows-all-in-one/web-install.ps1 | iex
+```
+
+</details>
+
+If `raw.githubusercontent.com` is unreachable (taking Claude as an example), replace the URL with `https://cdn.jsdelivr.net/gh/wynneceles/ai-boot-animations@main/claude/windows/web-install.ps1`.
+
+Using Claude as an example: it downloads about 48 MB, compiles locally with Windows' built-in compiler (no SDK needed), and installs to **the non-system drive with the most free space** (e.g. `D:\AIBootAnimations\ClaudeBootAnimation`; it only falls back to C: if C: is the only drive. To pick a custom path, run `$env:CBA_DIR='E:\SomeFolder'` first, then paste the install command). Once done, ✨ appears in the bottom-right system tray and the settings window opens.
+
+<a id="install-linux"></a>
+### Linux
+
+Currently available for Antigravity (Gemini). Open a terminal, paste this line, and press Enter:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wynneceles/ai-boot-animations/main/antigravity/linux/web-install.sh | bash
+```
 
 ## What the ✨ Menu Bar Icon Can Do
 
