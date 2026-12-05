@@ -26,13 +26,13 @@ Add boot animations to AI desktop apps on macOS and Windows: whenever you open a
 
 More animations coming soon.
 
-![Claude boot animation preview](claude/docs/preview.jpg)
-
-![GPT boot animation preview](codex/docs/preview.jpg)
-
-![Gemini boot animation preview](antigravity/docs/preview.jpg)
-
-![DeepSeek boot animation preview](deepseek/docs/preview.jpg)
+<p align="center">
+  <a href="claude/README.en.md"><img src="claude/docs/preview.jpg" width="49%" alt="Claude boot animation preview"></a>
+  <a href="codex/README.en.md"><img src="codex/docs/preview.jpg" width="49%" alt="GPT boot animation preview"></a>
+  <br>
+  <a href="antigravity/README.en.md"><img src="antigravity/docs/preview.jpg" width="49%" alt="Gemini boot animation preview"></a>
+  <a href="deepseek/README.en.md"><img src="deepseek/docs/preview.jpg" width="49%" alt="DeepSeek boot animation preview"></a>
+</p>
 
 ## Install
 

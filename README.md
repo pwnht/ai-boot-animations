@@ -26,13 +26,13 @@
 
 更多动画陆续加入。
 
-![Claude 开机动画预览](claude/docs/preview.jpg)
-
-![GPT 开机动画预览](codex/docs/preview.jpg)
-
-![Gemini 开机动画预览](antigravity/docs/preview.jpg)
-
-![DeepSeek 开机动画预览](deepseek/docs/preview.jpg)
+<p align="center">
+  <a href="claude/"><img src="claude/docs/preview.jpg" width="49%" alt="Claude 开机动画预览"></a>
+  <a href="codex/"><img src="codex/docs/preview.jpg" width="49%" alt="GPT 开机动画预览"></a>
+  <br>
+  <a href="antigravity/"><img src="antigravity/docs/preview.jpg" width="49%" alt="Gemini 开机动画预览"></a>
+  <a href="deepseek/"><img src="deepseek/docs/preview.jpg" width="49%" alt="DeepSeek 开机动画预览"></a>
+</p>
 
 ## 安装
 
