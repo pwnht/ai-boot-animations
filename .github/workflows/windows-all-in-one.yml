@@ -96,7 +96,8 @@ jobs:
         run: |
           Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
           $cfg = "$env:APPDATA\AIBootAnimations\settings.json"
-          $saved = if (Test-Path $cfg) { [IO.File]::ReadAllBytes($cfg) } else { $null }
+          $hadCfg = Test-Path $cfg
+          $saved = if ($hadCfg) { [IO.File]::ReadAllBytes($cfg) } else { $null }
           $log = "$env:LOCALAPPDATA\AIBootAnimations\log.txt"
           $exe = "$pwd\windows-all-in-one\AIBootAnimations.exe"
           # log text built from code points (this runner reads run scripts as non-UTF-8)
@@ -117,12 +118,14 @@ jobs:
               $np = Start-Process notepad -WindowStyle Maximized -PassThru
               Start-Sleep 3
               $app = Start-Process $exe -PassThru -ArgumentList "--target-title Notepad --profile gpt $($c.args) --shot-dir `"$pwd\out\static-$($c.name)`""
+              $null = $app.Handle   # keep the handle so ExitCode is readable after exit
               $exited = $app.WaitForExit(90000)
               if (-not $exited) { $app | Stop-Process -Force -ErrorAction SilentlyContinue }
               Stop-Process $np -Force
               $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
               $new | ForEach-Object { Write-Host $_ }
               if (-not $exited) { throw "static ($($c.name)): test run did not exit by itself" }
+              if ($app.ExitCode -ne 0) { throw "static ($($c.name)): exit code $($app.ExitCode)" }
               if ($new | Where-Object { $_.Contains($missing) }) { throw "static ($($c.name)): intro-last.png not used" }
               if (-not ($new | Where-Object { $_.Contains($c.entry) })) { throw "static ($($c.name)): entry log missing" }
               if (-not ($new | Where-Object { $_.Contains($stopped) })) { throw "static ($($c.name)): players were not closed" }
@@ -130,7 +133,7 @@ jobs:
               if ($n -lt $c.shots) { throw "static ($($c.name)): expected $($c.shots) screenshots, got $n" }
             }
           } finally {
-            if ($saved -ne $null) { [IO.File]::WriteAllBytes($cfg, $saved) } else { Remove-Item $cfg -ErrorAction SilentlyContinue }
+            if ($hadCfg) { [IO.File]::WriteAllBytes($cfg, [byte[]]$saved) } else { Remove-Item $cfg -ErrorAction SilentlyContinue }
           }
       - name: 上传截图和日志
         if: always()

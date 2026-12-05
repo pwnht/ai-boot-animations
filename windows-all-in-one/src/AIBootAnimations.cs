@@ -1149,6 +1149,7 @@ namespace AIBootAnimations
         Image stillGone;             // 正在淡出撤掉的静态图（这时又打开静态背景就把它接回来）
         bool isStatic, stillLeaving; // stillLeaving：关掉静态背景后，新播放器稳稳动起来之前静态图先盖着
         bool introClosing;           // 开屏播放器已经在淡出 / 已经关掉
+        bool loopFramed;             // 这批循环播放器已经真出过画面（逐像素模式不走 waitFrame，靠它挡住出帧前的自动暂停）
         int staticToken;
         bool stillMissingLogged;
 
@@ -1456,6 +1457,7 @@ namespace AIBootAnimations
         /// 建两个循环播放器，loopA 上场（MakePlayer 里已经 Play 了；activeLoop 是它，打开后不会被停在第一帧）
         void CreateLoops()
         {
+            loopFramed = false;
             loopA = MakeLoopPlayer();
             loopB = MakeLoopPlayer();
             Panel.SetZIndex(loopA, 1); Panel.SetZIndex(loopB, 0);
@@ -1928,8 +1930,9 @@ namespace AIBootAnimations
             DevHooks(now);
             CheckIdle(now);
             // 要等循环视频真出了第一帧再暂停（逐像素模式不走 waitFrame，只看 waitFrame 会在出帧前就停住、画面是空的）
+            if (!loopFramed && activeLoop != null && activeLoop.Position.TotalSeconds > 0.05) loopFramed = true;
             if (StartPaused && isStatic) StartPaused = false; // 静态背景本来就不动，用不上暂停
-            if (StartPaused && phase == Phase.Revealed && introGone && !waitFrame && activeLoop != null && activeLoop.Position.TotalSeconds > 0.05) { StartPaused = false; L("切换显卡前是手动暂停：恢复成手动暂停"); SetPaused(true); }
+            if (StartPaused && phase == Phase.Revealed && introGone && !waitFrame && loopFramed) { StartPaused = false; L("切换显卡前是手动暂停：恢复成手动暂停"); SetPaused(true); }
             ApplyPause(false); // 几种原因都登记完再统一决定停不停；被时机保护推迟的自动暂停也在这里尽快补上
             if (phase == Phase.Done) return;
             if (pendingAt > 0 && now >= pendingAt && !hidden && !paused && phase == Phase.Revealed && introGone) // 暂停时先不重建，继续播放后再补
@@ -2407,7 +2410,8 @@ namespace AIBootAnimations
             //   手动暂停：还没出第一帧、静态图还没交接完时也先让播放器跑出画面再停，免得把静态图或全透明卡死。
             // 窗口隐藏（AutoHidden）优先决定暂停，绕过开屏尾段 / 首帧 / 静态交接 / 重建等待；恢复可见后再走现有交接逻辑
             bool autoHidden = (active & AutoHidden) != 0;
-            bool handoffPending = !hidden && (waitFrame || stillLeaving);
+            // 四合一默认「浅色」走逐像素窗口，不经 waitFrame：循环还没出过画面时也算交接中，免得停在空画面上
+            bool handoffPending = !hidden && (waitFrame || stillLeaving || (introGone && !loopFramed));
             bool autoDefer = !introGone || retiring != null || swapFrom != null || handoffPending;
             bool want = autoHidden || (userPaused && !handoffPending) || (active != 0 && !autoDefer);
             if (want == paused) return;
@@ -2881,9 +2885,12 @@ namespace AIBootAnimations
                 var pausedKeys = (Arg("--paused") ?? "").Split(',');
                 foreach (var p in Profiles)
                 {
-                    if (Array.IndexOf(resumeKeys, p.Key) < 0) continue;   // 没勾「启用」但手动开着的背景也接着放
+                    // 每项是「应用键:进程号」；没勾「启用」但手动开着的背景也接着放
+                    string entry = resumeKeys.FirstOrDefault(x => x.StartsWith(p.Key + ":", StringComparison.Ordinal));
+                    uint wantPid;
+                    if (entry == null || !uint.TryParse(entry.Substring(p.Key.Length + 1), out wantPid)) continue;
                     var t0 = Finder.Find(p);
-                    if (!t0.Valid) continue;
+                    if (!t0.Valid || t0.Pid != wantPid) { Log.W(p.AppName + "：切显卡前的窗口现在找不到（可能最小化了或换了窗口），不接着放"); continue; }
                     Start(p, t0, false);
                     if (p.Current != null && Array.IndexOf(pausedKeys, p.Key) >= 0) p.Current.StartPaused = true;
                 }
@@ -3058,6 +3065,11 @@ namespace AIBootAnimations
                     resume.Add(p.Key);
                     if (p.Current.Paused) pausedKeys.Add(p.Key);
                 }
+            for (int i = 0; i < resume.Count; i++)
+            {
+                var pr = Profiles.First(x => x.Key == resume[i]);
+                resume[i] += ":" + pr.Current.Target.Pid;   // 带上进程号：重启后只接回同一个实例，不接到同应用的别的窗口
+            }
             string a = "--restart-after " + Process.GetCurrentProcess().Id
                 + (resume.Count > 0 ? " --resume-loop " + string.Join(",", resume) : "")
                 + (pausedKeys.Count > 0 ? " --paused " + string.Join(",", pausedKeys) : "")
@@ -3188,8 +3200,10 @@ namespace AIBootAnimations
             intro.Click += delegate { bool v = !intro.Checked; ChangeApp(p, delegate (AppSettings x) { x.PlayIntro = v; if (v) x.Enabled = true; }); };
             var loop = new WF.ToolStripMenuItem("保留循环背景") { Checked = a.Enabled && cfg.LoopBackground };
             loop.Click += delegate { bool v = !loop.Checked; ChangeApp(p, delegate (AppSettings x) { x.LoopBackground = v; if (v) x.Enabled = true; }); };
-            var stat = new WF.ToolStripMenuItem("背景停在开屏最后一帧") { Checked = a.Enabled && cfg.StaticBackground };
-            stat.Click += delegate { bool v = !stat.Checked; ChangeApp(p, delegate (AppSettings x) { x.StaticBackground = v; }); };
+            // 勾不勾按设置本身显示、按设置本身切换（不跟「启用」绑：停用的应用手动开着背景时也要能来回切）
+            bool statOn = cfg.StaticBackground;
+            var stat = new WF.ToolStripMenuItem("背景停在开屏最后一帧") { Checked = statOn };
+            stat.Click += delegate { ChangeApp(p, delegate (AppSettings x) { x.StaticBackground = !statOn; }); };
             d.Add(intro); d.Add(loop); d.Add(stat);
             d.Add(new WF.ToolStripSeparator());
             var alphaLabel = new WF.ToolStripLabel();
