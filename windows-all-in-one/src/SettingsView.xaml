@@ -368,7 +368,9 @@
         <StackPanel>
           <CheckBox x:Name="IntroBox" Content="播放开屏动画"/>
           <CheckBox x:Name="LoopBox" Margin="0,12,0,0" Content="保留循环背景"/>
-          <CheckBox x:Name="StaticBox" Margin="0,12,0,0" Content="背景停在开屏最后一帧（不放循环视频，省电）"/>
+          <CheckBox x:Name="StaticBox" Margin="0,12,0,0" ToolTip="开屏放完就停在最后一帧，不放循环视频，播放器全部关掉">
+            <TextBlock Text="背景停在开屏最后一帧（省电）" TextWrapping="Wrap"/>
+          </CheckBox>
         </StackPanel>
       </Border>
       <Border Style="{StaticResource Card}" Margin="0">

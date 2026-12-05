@@ -4,7 +4,10 @@
 name: windows-all-in-one-test
 on:
   push:
-    branches: [feat/windows-all-in-one]
+    branches: [feat/windows-all-in-one, sync/windows-aio]
+    paths: ['windows-all-in-one/**', '.github/workflows/windows-all-in-one.yml']
+  pull_request:
+    branches: [main]
     paths: ['windows-all-in-one/**', '.github/workflows/windows-all-in-one.yml']
   workflow_dispatch:
 permissions:
@@ -44,7 +47,7 @@ jobs:
         run: |
           $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
           if (-not (Test-Path $run)) { New-Item -Path $run -Force | Out-Null }
-          # 假装装过原版 GPT：开机自启指向一个带 uninstall.ps1 的目录，uninstall.ps1 只删自己的开机自启并留个记号
+          # fake an installed original GPT: Run key points to a folder whose uninstall.ps1 only removes its own Run key and leaves a marker
           $oldDir = "$env:TEMP\OldGPT"
           New-Item -ItemType Directory -Force $oldDir | Out-Null
           Set-Content "$oldDir\GPTBootAnimation.exe" 'old'
@@ -85,6 +88,7 @@ jobs:
           Stop-Process $np -Force
           $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
           $new | ForEach-Object { Write-Host $_ }
+          if (-not ($new | Where-Object { $_.Contains('layered=1') })) { throw "overlay is not a layered window" }
           $hits = @($new | Where-Object { $_.Contains(' hit=') })
           if ($hits.Count -eq 0) { throw "no snapshot hit-test lines" }
           if ($hits | Where-Object { -not $_.Contains('hit=target') }) { throw "click does not pass through to the target window" }
@@ -92,33 +96,41 @@ jobs:
         run: |
           Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
           $cfg = "$env:APPDATA\AIBootAnimations\settings.json"
-          $saved = if (Test-Path $cfg) { Get-Content $cfg -Raw -Encoding UTF8 } else { $null }
-          Set-Content $cfg '{ "staticBackground" : true, "loopBackground" : true, "playIntro" : true }' -Encoding ASCII
+          $saved = if (Test-Path $cfg) { [IO.File]::ReadAllBytes($cfg) } else { $null }
           $log = "$env:LOCALAPPDATA\AIBootAnimations\log.txt"
           $exe = "$pwd\windows-all-in-one\AIBootAnimations.exe"
           # log text built from code points (this runner reads run scripts as non-UTF-8)
-          $stopped = [string]::Concat([char[]](0x64AD,0x653E,0x5668,0x5DF2,0x5168,0x90E8,0x5173,0x6389))
-          $missing = [string]::Concat([char[]](0x9759,0x6001,0x80CC,0x666F,0x7528,0x4E0D,0x4E86))
+          function Text([int[]]$cp) { -join ($cp | ForEach-Object { [char]$_ }) }
+          $stopped = Text @(0x64AD,0x653E,0x5668,0x5DF2,0x5168,0x90E8,0x5173,0x6389)
+          $missing = Text @(0x9759,0x6001,0x80CC,0x666F,0x7528,0x4E0D,0x4E86)
+          # entry log of each path: loop start (static) / intro ended -> still / skip clicked
           $cases = @(
-            @{ name = 'loop';  args = '--play loop --exit-after 8 --shot-at 3,7' },
-            @{ name = 'intro'; args = '--play intro --exit-after 26 --shot-at 20,25' },
-            @{ name = 'skip';  args = '--play intro --test-skip 3 --exit-after 9 --shot-at 5,8' }
+            @{ name = 'loop';  args = '--play loop --exit-after 8 --shot-at 3,7'; entry = (Text @(0x76F4,0x63A5,0x5F00,0x542F,0x5FAA,0x73AF,0x80CC,0x666F,0xFF08,0x9759,0x6001,0x80CC,0x666F,0xFF09)); shots = 2 },
+            @{ name = 'intro'; args = '--play intro --exit-after 26 --shot-at 20,25'; entry = (Text @(0x5F00,0x5C4F,0x653E,0x5B8C,0xFF0C,0x505C,0x5728,0x6700,0x540E,0x4E00,0x5E27)); shots = 2 },
+            @{ name = 'skip';  args = '--play intro --test-skip 3 --exit-after 9 --shot-at 5,8'; entry = (Text @(0x70B9,0x4E86,0x8DF3,0x8FC7,0x5F00,0x5C4F)); shots = 2 }
           )
           try {
+            New-Item -ItemType Directory -Force (Split-Path $cfg) | Out-Null
+            Set-Content $cfg '{ "staticBackground" : true, "loopBackground" : true, "playIntro" : true }' -Encoding ASCII
             foreach ($c in $cases) {
               $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
               $np = Start-Process notepad -WindowStyle Maximized -PassThru
               Start-Sleep 3
               $app = Start-Process $exe -PassThru -ArgumentList "--target-title Notepad --profile gpt $($c.args) --shot-dir `"$pwd\out\static-$($c.name)`""
-              $app | Wait-Process -Timeout 90 -ErrorAction SilentlyContinue; $app | Stop-Process -Force -ErrorAction SilentlyContinue
+              $exited = $app.WaitForExit(90000)
+              if (-not $exited) { $app | Stop-Process -Force -ErrorAction SilentlyContinue }
               Stop-Process $np -Force
               $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
               $new | ForEach-Object { Write-Host $_ }
+              if (-not $exited) { throw "static ($($c.name)): test run did not exit by itself" }
               if ($new | Where-Object { $_.Contains($missing) }) { throw "static ($($c.name)): intro-last.png not used" }
+              if (-not ($new | Where-Object { $_.Contains($c.entry) })) { throw "static ($($c.name)): entry log missing" }
               if (-not ($new | Where-Object { $_.Contains($stopped) })) { throw "static ($($c.name)): players were not closed" }
+              $n = @(Get-ChildItem "$pwd\out\static-$($c.name)" -Filter *.png -ErrorAction SilentlyContinue).Count
+              if ($n -lt $c.shots) { throw "static ($($c.name)): expected $($c.shots) screenshots, got $n" }
             }
           } finally {
-            if ($saved -ne $null) { Set-Content $cfg $saved -Encoding UTF8 } else { Remove-Item $cfg -ErrorAction SilentlyContinue }
+            if ($saved -ne $null) { [IO.File]::WriteAllBytes($cfg, $saved) } else { Remove-Item $cfg -ErrorAction SilentlyContinue }
           }
       - name: 上传截图和日志
         if: always()

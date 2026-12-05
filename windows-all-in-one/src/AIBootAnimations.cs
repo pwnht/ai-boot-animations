@@ -22,14 +22,14 @@
 //     托盘右键菜单改成 WPF 小窗口（TrayMenu.xaml，只有「启动设置 / 退出」）；exe 加上程序图标（Icons.Logo → app.ico）。
 //
 //   2026-11-28 同步 Windows 单独版的播放器换新、分层外壳、窗口事件和性能采样，加入 DeepSeek Harness。
-//   2026-12-05 同步 Windows 单独版到 main（2ea3038）：「背景停在开屏最后一帧」静态背景（#13）；没人操作快到熄屏时、
-//     浮层被上层窗口盖住九成以上时、目标窗口看不见时自动暂停循环背景，手动暂停 / 继续优先（#7、#17）；浮层显示后挪回
-//     目标窗口正上方（#16）；双显卡可在托盘和「设定」里切换渲染显卡，切完自动重启并接着放（#9）。
-//     静态背景按应用可单独设（托盘二级菜单），总开关在「启动设置」左栏。
 //   2026-11-28 托盘右键改成两级菜单：一级选应用，二级是原版单独小程序那套设置（去掉 TrayMenu.xaml）；
 //     播放开屏、保留背景、不透明度、音量可以每个应用单独设（没单独设的跟着「启动设置」里的总设置）；
 //     托盘图标和程序图标改用 Claude 版的三颗金色小星星。安装时发现原版小程序先问再卸。
 //     右键菜单只列这台电脑上装了的应用（装了几个就有几个）。
+//   2026-12-05 同步 Windows 单独版到 main（2ea3038）：「背景停在开屏最后一帧」静态背景（#13）；没人操作快到熄屏时、
+//     浮层被上层窗口盖住九成以上时、目标窗口看不见时自动暂停循环背景，手动暂停 / 继续优先（#7、#17）；浮层显示后挪回
+//     目标窗口正上方（#16）；双显卡可在托盘和「设定」里切换渲染显卡，切完自动重启并接着放（#9）。
+//     静态背景按应用可单独设（托盘二级菜单），总开关在「启动设置」左栏。
 //
 // 本程序以 GNU GPL v3 发布，见 LICENSE。修改版同样以 GPL-3.0 授权，并保留原作者署名。
 // This program is free software under the GNU General Public License v3.
@@ -1824,7 +1824,7 @@ namespace AIBootAnimations
 
         void CheckRetire(long now)
         {
-            if (retiring == null || paused) return;
+            if (retiring == null || paused || activeLoop == null) return;
             // 新播放器稳稳走过 1 秒才撤旧画面，而且 0.25 秒淡出、不是一下拿掉。
             // 云端实测：新播放器进度刚过 0.3 秒时画面还会黑一两帧，那时撤掉旧画面就闪黑；以前 2.5 秒没动也照撤，撤完是一块空白
             if (activeLoop.Position.TotalSeconds < 1.0 && now - retireT0 < 20000) return;
@@ -1927,7 +1927,9 @@ namespace AIBootAnimations
             CheckStillLeave(now);
             DevHooks(now);
             CheckIdle(now);
-            if (StartPaused && phase == Phase.Revealed && introGone && !waitFrame) { StartPaused = false; L("切换显卡前是手动暂停：恢复成手动暂停"); SetPaused(true); }
+            // 要等循环视频真出了第一帧再暂停（逐像素模式不走 waitFrame，只看 waitFrame 会在出帧前就停住、画面是空的）
+            if (StartPaused && isStatic) StartPaused = false; // 静态背景本来就不动，用不上暂停
+            if (StartPaused && phase == Phase.Revealed && introGone && !waitFrame && activeLoop != null && activeLoop.Position.TotalSeconds > 0.05) { StartPaused = false; L("切换显卡前是手动暂停：恢复成手动暂停"); SetPaused(true); }
             ApplyPause(false); // 几种原因都登记完再统一决定停不停；被时机保护推迟的自动暂停也在这里尽快补上
             if (phase == Phase.Done) return;
             if (pendingAt > 0 && now >= pendingAt && !hidden && !paused && phase == Phase.Revealed && introGone) // 暂停时先不重建，继续播放后再补
@@ -2879,7 +2881,7 @@ namespace AIBootAnimations
                 var pausedKeys = (Arg("--paused") ?? "").Split(',');
                 foreach (var p in Profiles)
                 {
-                    if (Array.IndexOf(resumeKeys, p.Key) < 0 || !Settings.Of(p).Enabled) continue;
+                    if (Array.IndexOf(resumeKeys, p.Key) < 0) continue;   // 没勾「启用」但手动开着的背景也接着放
                     var t0 = Finder.Find(p);
                     if (!t0.Valid) continue;
                     Start(p, t0, false);
@@ -3186,7 +3188,7 @@ namespace AIBootAnimations
             intro.Click += delegate { bool v = !intro.Checked; ChangeApp(p, delegate (AppSettings x) { x.PlayIntro = v; if (v) x.Enabled = true; }); };
             var loop = new WF.ToolStripMenuItem("保留循环背景") { Checked = a.Enabled && cfg.LoopBackground };
             loop.Click += delegate { bool v = !loop.Checked; ChangeApp(p, delegate (AppSettings x) { x.LoopBackground = v; if (v) x.Enabled = true; }); };
-            var stat = new WF.ToolStripMenuItem("背景停在开屏最后一帧") { Checked = cfg.StaticBackground };
+            var stat = new WF.ToolStripMenuItem("背景停在开屏最后一帧") { Checked = a.Enabled && cfg.StaticBackground };
             stat.Click += delegate { bool v = !stat.Checked; ChangeApp(p, delegate (AppSettings x) { x.StaticBackground = v; }); };
             d.Add(intro); d.Add(loop); d.Add(stat);
             d.Add(new WF.ToolStripSeparator());
