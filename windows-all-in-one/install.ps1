@@ -72,7 +72,7 @@ foreach ($k in $releases.Keys) {
       }
       # 程序看到 intro.mp4 比图新 2 秒以上就当换过视频、不用图；内容已经核对一致，把图的时间对齐到本地视频。
       # 先在临时名上对齐好再改成正式名：中途失败不会留下一张用不了、下次又不再补的图
-      $part = Join-Path $dst 'intro-last.png.part'
+      $part = Join-Path $dst ('intro-last.png.' + [guid]::NewGuid().ToString('N') + '.part')
       try {
         Copy-Item $stillSrc $part -Force
         (Get-Item $part).LastWriteTimeUtc = (Get-Item $localIntro).LastWriteTimeUtc
