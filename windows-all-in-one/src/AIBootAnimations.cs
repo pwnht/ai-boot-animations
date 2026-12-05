@@ -2885,12 +2885,19 @@ namespace AIBootAnimations
                 var pausedKeys = (Arg("--paused") ?? "").Split(',');
                 foreach (var p in Profiles)
                 {
-                    // 每项是「应用键:进程号」；没勾「启用」但手动开着的背景也接着放
+                    // 每项是「应用键:进程号:窗口句柄」；没勾「启用」但手动开着的背景也接着放
                     string entry = resumeKeys.FirstOrDefault(x => x.StartsWith(p.Key + ":", StringComparison.Ordinal));
-                    uint wantPid;
-                    if (entry == null || !uint.TryParse(entry.Substring(p.Key.Length + 1), out wantPid)) continue;
-                    var t0 = Finder.Find(p);
-                    if (!t0.Valid || t0.Pid != wantPid) { Log.W(p.AppName + "：切显卡前的窗口现在找不到（可能最小化了或换了窗口），不接着放"); continue; }
+                    if (entry == null) continue;
+                    var parts = entry.Split(':');
+                    uint wantPid, gotPid; long hv;
+                    if (parts.Length != 3 || !uint.TryParse(parts[1], out wantPid) || !long.TryParse(parts[2], out hv)) continue;
+                    var h = new IntPtr(hv);
+                    // 按原窗口句柄找：窗口还在、还是原来那个进程的、看得见，才接着放
+                    bool same = Native.IsWindow(h) && Native.GetWindowThreadProcessId(h, out gotPid) != 0 && gotPid == wantPid
+                        && Native.IsWindowVisible(h) && !Native.IsIconic(h) && !Native.Cloaked(h);
+                    if (!same) { Log.W(p.AppName + "：切显卡前的窗口现在找不到或看不见，不接着放"); continue; }
+                    var t0 = new Target { Hwnd = h, Pid = wantPid };
+                    p.SeenPids.Add(wantPid);
                     Start(p, t0, false);
                     if (p.Current != null && Array.IndexOf(pausedKeys, p.Key) >= 0) p.Current.StartPaused = true;
                 }
@@ -3068,7 +3075,8 @@ namespace AIBootAnimations
             for (int i = 0; i < resume.Count; i++)
             {
                 var pr = Profiles.First(x => x.Key == resume[i]);
-                resume[i] += ":" + pr.Current.Target.Pid;   // 带上进程号：重启后只接回同一个实例，不接到同应用的别的窗口
+                // 带上进程号和窗口句柄：重启后只接回原来那一个窗口，不接到同应用的别的窗口
+                resume[i] += ":" + pr.Current.Target.Pid + ":" + pr.Current.Target.Hwnd.ToInt64();
             }
             string a = "--restart-after " + Process.GetCurrentProcess().Id
                 + (resume.Count > 0 ? " --resume-loop " + string.Join(",", resume) : "")

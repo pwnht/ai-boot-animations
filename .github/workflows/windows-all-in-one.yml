@@ -97,7 +97,8 @@ jobs:
           Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
           $cfg = "$env:APPDATA\AIBootAnimations\settings.json"
           $hadCfg = Test-Path $cfg
-          $saved = if ($hadCfg) { [IO.File]::ReadAllBytes($cfg) } else { $null }
+          $saved = $null
+          if ($hadCfg) { $saved = [IO.File]::ReadAllBytes($cfg) }   # direct assignment keeps an empty array
           $log = "$env:LOCALAPPDATA\AIBootAnimations\log.txt"
           $exe = "$pwd\windows-all-in-one\AIBootAnimations.exe"
           # log text built from code points (this runner reads run scripts as non-UTF-8)
@@ -133,7 +134,7 @@ jobs:
               if ($n -lt $c.shots) { throw "static ($($c.name)): expected $($c.shots) screenshots, got $n" }
             }
           } finally {
-            if ($hadCfg) { [IO.File]::WriteAllBytes($cfg, [byte[]]$saved) } else { Remove-Item $cfg -ErrorAction SilentlyContinue }
+            if ($hadCfg) { [IO.File]::WriteAllBytes($cfg, $saved) } else { Remove-Item $cfg -ErrorAction SilentlyContinue }
           }
       - name: 上传截图和日志
         if: always()
