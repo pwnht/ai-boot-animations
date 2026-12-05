@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-[![License: GPL-3.0](https://img.shields.io/github/license/wynneceles/ai-boot-animations?color=blue)](LICENSE) [![Release](https://img.shields.io/github/v/release/wynneceles/ai-boot-animations?label=release)](https://github.com/wynneceles/ai-boot-animations/releases/latest) ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black?logo=apple) ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4) ![Linux X11 / Wayland (beta)](https://img.shields.io/badge/Linux-X11%20%2F%20Wayland%20%C2%B7%20beta-FCC624?logo=linux&logoColor=black) [![Stars](https://img.shields.io/github/stars/wynneceles/ai-boot-animations?style=flat&color=yellow&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZD0iTTEyIDIuOGwyLjcgNS42IDYuMS45LTQuNCA0LjMgMSA2LjFMMTIgMTYuOGwtNS40IDIuOSAxLTYuMS00LjQtNC4zIDYuMS0uOXoiIGZpbGw9Im5vbmUiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPg==)](https://github.com/wynneceles/ai-boot-animations/stargazers)
+[![License: GPL-3.0](https://img.shields.io/github/license/wynneceles/ai-boot-animations?color=blue)](LICENSE) [![Release](https://img.shields.io/github/v/release/wynneceles/ai-boot-animations?label=release)](https://github.com/wynneceles/ai-boot-animations/releases/latest) ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black?logo=apple) ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4) ![Linux X11 / Wayland (beta)](https://img.shields.io/badge/Linux-X11%20%2F%20Wayland%20%C2%B7%20beta-FCC624?logo=linux&logoColor=white) [![Stars](https://img.shields.io/github/stars/wynneceles/ai-boot-animations?style=flat&color=yellow&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZD0iTTEyIDIuOGwyLjcgNS42IDYuMS45LTQuNCA0LjMgMSA2LjFMMTIgMTYuOGwtNS40IDIuOSAxLTYuMS00LjQtNC4zIDYuMS0uOXoiIGZpbGw9Im5vbmUiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPg==)](https://github.com/wynneceles/ai-boot-animations/stargazers)
 
 <p align="center">
   <a href="#install-mac"><img src="docs/buttons/mac.en.svg" alt="Install on macOS" height="40"></a>
@@ -10,8 +10,6 @@
   <a href="#install-windows"><img src="docs/buttons/windows.en.svg" alt="Install on Windows" height="40"></a>
   &nbsp;&nbsp;
   <a href="#install-linux"><img src="docs/buttons/linux.en.svg" alt="Install on Linux" height="40"></a>
-  <br>
-  <sub>Click a button to jump to the install section below; copy the command from the top-right corner of the code block</sub>
 </p>
 
 Add boot animations to AI desktop apps on macOS and Windows: whenever you open an app, an intro animation plays over its window, then fades out to reveal the real UI underneath, leaving a translucent animated background. Each animation is a standalone lightweight helper that **never modifies the app itself** and can be uninstalled in one click at any time.
