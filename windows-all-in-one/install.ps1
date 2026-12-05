@@ -17,17 +17,21 @@ if (-not (Test-Path $run)) { New-Item -Path $run -Force | Out-Null }   # 有的�
 
 # 0. 动画素材（intro.mp4 / loop.mp4 / loop-x2.mp4）不放在本仓库里：缺的话从原作者仓库的 Release 下载对应的 Windows 包，
 #    原样取出（文件一个字节都不改）。素材的授权和来源见 assets\<应用>\LICENSE.md、CREDITS.md
+#    still = $true 表示这个 tag 的包里带 intro-last.png：旧安装缺这张图时会重新下一次包、连视频一起换成同一版
+#    （单独版发了带图的新版后，把 tag 升上去、still 改成 $true）
 $releases = [ordered]@{
-  claude      = @{ tag = 'v1.2.6';        zip = 'ClaudeBootAnimation-Windows.zip' }
-  gpt         = @{ tag = 'gpt-v1.2.5';    zip = 'GPTBootAnimation-Windows.zip' }
-  antigravity = @{ tag = 'gemini-v1.1.0'; zip = 'AntigravityBootAnimation-Windows.zip' }
-  deepseek    = @{ tag = 'deepseek-v1.0.1'; zip = 'DeepSeekBootAnimation-Windows.zip' }
+  claude      = @{ tag = 'v1.2.6';        zip = 'ClaudeBootAnimation-Windows.zip';      still = $false }
+  gpt         = @{ tag = 'gpt-v1.2.5';    zip = 'GPTBootAnimation-Windows.zip';         still = $false }
+  antigravity = @{ tag = 'gemini-v1.1.0'; zip = 'AntigravityBootAnimation-Windows.zip'; still = $false }
+  deepseek    = @{ tag = 'deepseek-v1.0.1'; zip = 'DeepSeekBootAnimation-Windows.zip';  still = $false }
 }
 $media = @('intro.mp4', 'loop.mp4', 'loop-x2.mp4')
 foreach ($k in $releases.Keys) {
   $dst = Join-Path $root "assets\$k"
-  if (-not ($media | Where-Object { -not (Test-Path (Join-Path $dst $_)) })) { continue }
   $r = $releases[$k]
+  $needMedia = [bool]($media | Where-Object { -not (Test-Path (Join-Path $dst $_)) })
+  $needStill = $r.still -and -not (Test-Path (Join-Path $dst 'intro-last.png'))
+  if (-not $needMedia -and -not $needStill) { continue }
   $url = "https://github.com/wynneceles/ai-boot-animations/releases/download/$($r.tag)/$($r.zip)"
   $tmp = Join-Path $env:TEMP ('aiba-' + [guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Force -Path $tmp, $dst | Out-Null
@@ -38,10 +42,16 @@ foreach ($k in $releases.Keys) {
     Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile "$tmp\pkg.zip"
     Expand-Archive -Path "$tmp\pkg.zip" -DestinationPath "$tmp\x" -Force
     $assets = Get-ChildItem "$tmp\x" -Recurse -Directory -Filter assets | Select-Object -First 1
+    # 旧安装补图会覆盖正在用的视频：先停掉正在运行的合并版（后面第 1 步本来也要停）
+    Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process $name -ErrorAction SilentlyContinue | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
     foreach ($f in $media) { Copy-Item (Join-Path $assets.FullName $f) $dst -Force }
     # 开屏最后一帧（「背景停在开屏最后一帧」用）：新版原版包才带，有就一起取；没有时这个开关会自动退回放循环
     $still = Join-Path $assets.FullName 'intro-last.png'
     if (Test-Path $still) { Copy-Item $still $dst -Force }
+  } catch {
+    if ($needMedia) { throw }
+    Write-Warning "补 $k 的开屏最后一帧没成功（$($_.Exception.Message)），先接着装；「背景停在开屏最后一帧」会退回放循环"
   } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 foreach ($k in $releases.Keys) {
