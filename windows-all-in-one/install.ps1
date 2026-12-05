@@ -34,24 +34,53 @@ foreach ($k in $releases.Keys) {
   if (-not $needMedia -and -not $needStill) { continue }
   $url = "https://github.com/wynneceles/ai-boot-animations/releases/download/$($r.tag)/$($r.zip)"
   $tmp = Join-Path $env:TEMP ('aiba-' + [guid]::NewGuid().ToString('N'))
-  New-Item -ItemType Directory -Force -Path $tmp, $dst | Out-Null
   try {
+    New-Item -ItemType Directory -Force -Path $tmp, $dst | Out-Null
     Write-Host "下载 $k 的动画素材（原作者 Release $($r.tag)，约 50MB）…"
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $ProgressPreference = 'SilentlyContinue'
     Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile "$tmp\pkg.zip"
     Expand-Archive -Path "$tmp\pkg.zip" -DestinationPath "$tmp\x" -Force
     $assets = Get-ChildItem "$tmp\x" -Recurse -Directory -Filter assets | Select-Object -First 1
-    # 旧安装补图会覆盖正在用的视频：先停掉正在运行的合并版（后面第 1 步本来也要停）
-    Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force
-    Get-Process $name -ErrorAction SilentlyContinue | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
-    foreach ($f in $media) { Copy-Item (Join-Path $assets.FullName $f) $dst -Force }
-    # 开屏最后一帧（「背景停在开屏最后一帧」用）：新版原版包才带，有就一起取；没有时这个开关会自动退回放循环
-    $still = Join-Path $assets.FullName 'intro-last.png'
-    if (Test-Path $still) { Copy-Item $still $dst -Force }
+    if (-not $assets) { throw "包里没有 assets 目录" }
+    $files = @($media)
+    $stillSrc = Join-Path $assets.FullName 'intro-last.png'
+    if (Test-Path $stillSrc) { $files += 'intro-last.png' } elseif (-not $needMedia) { throw "包里没有 intro-last.png" }
+    foreach ($f in $files) { if (-not (Test-Path (Join-Path $assets.FullName $f))) { throw "包里缺 $f" } }
+    if ($needMedia) {
+      # 新装：视频本来就不全，直接取；开屏最后一帧是可选的，取不到不挡安装
+      foreach ($f in $media) { Copy-Item (Join-Path $assets.FullName $f) $dst -Force }
+      if ($files -contains 'intro-last.png') {
+        try { Copy-Item $stillSrc $dst -Force } catch { Write-Warning "取 $k 的开屏最后一帧没成功：$($_.Exception.Message)" }
+      }
+    } else {
+      # 旧安装补图：视频正被合并版用着，先停掉它；四个文件同版一起换，换到一半失败就把旧文件放回去
+      Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force
+      Get-Process $name -ErrorAction SilentlyContinue | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
+      if (Get-Process $name -ErrorAction SilentlyContinue) { throw "合并版没能停下来" }
+      $stage = Join-Path $dst ('.update-' + [guid]::NewGuid().ToString('N'))
+      New-Item -ItemType Directory -Force -Path $stage | Out-Null
+      $done = @()
+      try {
+        foreach ($f in $files) { Copy-Item (Join-Path $assets.FullName $f) (Join-Path $stage $f) -Force }
+        foreach ($f in $files) {
+          $cur = Join-Path $dst $f
+          if (Test-Path $cur) { Move-Item $cur (Join-Path $stage "$f.old") -Force }
+          $done += $f
+          Move-Item (Join-Path $stage $f) $cur -Force
+        }
+      } catch {
+        foreach ($f in $done) {
+          $cur = Join-Path $dst $f; $old = Join-Path $stage "$f.old"
+          if (Test-Path $old) { Move-Item $old $cur -Force -ErrorAction SilentlyContinue }
+          elseif (Test-Path $cur) { Remove-Item $cur -Force -ErrorAction SilentlyContinue }
+        }
+        throw
+      } finally { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
   } catch {
     if ($needMedia) { throw }
-    Write-Warning "补 $k 的开屏最后一帧没成功（$($_.Exception.Message)），先接着装；「背景停在开屏最后一帧」会退回放循环"
+    Write-Warning "补 $k 的开屏最后一帧没成功（$($_.Exception.Message)），原来的视频没动，先接着装；「背景停在开屏最后一帧」会退回放循环"
   } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 foreach ($k in $releases.Keys) {
