@@ -136,6 +136,35 @@ jobs:
           } finally {
             if ($hadCfg) { [IO.File]::WriteAllBytes($cfg, $saved) } else { Remove-Item $cfg -ErrorAction SilentlyContinue }
           }
+      - name: 一行安装（用本地打的包代替 Release，装两遍：新装、开着时更新）
+        run: |
+          Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
+          # same layout as release.sh: AIBootAnimations-Windows\ with sources, scripts and all media
+          $stage = "$env:TEMP\aio-stage\AIBootAnimations-Windows"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item windows-all-in-one\src, windows-all-in-one\assets $stage -Recurse -Force
+          Copy-Item windows-all-in-one\build.ps1, windows-all-in-one\install.ps1, windows-all-in-one\uninstall.ps1, windows-all-in-one\README.md, LICENSE $stage
+          $zip = "$env:TEMP\AIBootAnimations-Windows.zip"
+          Compress-Archive -Path $stage -DestinationPath $zip -Force
+          $env:GBA_ZIP_URL = ([Uri]$zip).AbsoluteUri
+          $env:GBA_DIR = "$env:TEMP\webinst"
+          $app = "$env:GBA_DIR\AIBootAnimations"
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          foreach ($round in 1, 2) {
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Raw windows-all-in-one\web-install.ps1 | Invoke-Expression"
+            if ($LASTEXITCODE) { throw "web-install round $round failed: $LASTEXITCODE" }
+            Start-Sleep 5
+            if (-not (Test-Path "$app\AIBootAnimations.exe")) { throw "round ${round}: exe missing in $app" }
+            foreach ($k in 'claude', 'gpt', 'antigravity', 'deepseek') {
+              foreach ($f in 'intro.mp4', 'loop.mp4', 'loop-x2.mp4', 'intro-last.png') { if (-not (Test-Path "$app\assets\$k\$f")) { throw "round ${round}: missing assets\$k\$f" } }
+            }
+            $v = (Get-ItemProperty $run -Name AIBootAnimations).AIBootAnimations
+            if (-not $v.Contains($app)) { throw "round ${round}: Run key points to $v" }
+            if (-not (Get-Process AIBootAnimations -ErrorAction SilentlyContinue)) { throw "round ${round}: app not running after install" }
+            if (Get-ChildItem $env:GBA_DIR -Filter '.gba-*' -Force) { throw "round ${round}: temp folder left behind" }
+            Write-Host "round $round ok"
+          }
+          Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
       - name: 上传截图和日志
         if: always()
         run: |
