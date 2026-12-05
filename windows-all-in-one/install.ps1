@@ -30,10 +30,15 @@ foreach ($k in $releases.Keys) {
   $dst = Join-Path $root "assets\$k"
   $r = $releases[$k]
   $needMedia = [bool]($media | Where-Object { -not (Test-Path (Join-Path $dst $_) -PathType Leaf) })
-  # 换过视频、补不了图的，记下是哪个 tag 判的（intro-last.skip），同一个 tag 下次不再为这张图重下 50MB
+  # 换过视频、补不了图的，记下 tag 和当时本地 intro.mp4 的 sha256（intro-last.skip）：两样都没变就不再为这张图重下 50MB
   $skipMark = Join-Path $dst 'intro-last.skip'
-  $needStill = $r.still -and -not (Test-Path (Join-Path $dst 'intro-last.png') -PathType Leaf) -and
-    -not ((Test-Path $skipMark -PathType Leaf) -and ((Get-Content $skipMark -Raw).Trim() -eq $r.tag))
+  $needStill = $r.still -and -not (Test-Path (Join-Path $dst 'intro-last.png') -PathType Leaf)
+  if ($needStill -and -not $needMedia -and (Test-Path $skipMark -PathType Leaf)) {
+    try {
+      $mark = "$(Get-Content $skipMark -Raw)".Trim()
+      if ($mark -and $mark -eq "$($r.tag)|$((Get-FileHash (Join-Path $dst 'intro.mp4') -Algorithm SHA256).Hash)") { $needStill = $false }
+    } catch { }   # 标记读不了就当没有
+  }
   if (-not $needMedia -and -not $needStill) { continue }
   $url = "https://github.com/wynneceles/ai-boot-animations/releases/download/$($r.tag)/$($r.zip)"
   $tmp = Join-Path $env:TEMP ('aiba-' + [guid]::NewGuid().ToString('N'))
@@ -61,10 +66,13 @@ foreach ($k in $releases.Keys) {
       # 换过开屏视频的不补：图是原版开屏的最后一帧，配不上自换的视频
       $localIntro = Join-Path $dst 'intro.mp4'
       if ((Get-FileHash $localIntro -Algorithm SHA256).Hash -ne (Get-FileHash (Join-Path $assets.FullName 'intro.mp4') -Algorithm SHA256).Hash) {
-        Set-Content $skipMark $r.tag
+        try { Set-Content $skipMark "$($r.tag)|$((Get-FileHash $localIntro -Algorithm SHA256).Hash)" } catch { }
         throw "本地的 intro.mp4 跟 $($r.tag) 里的不一样（换过开屏视频，或者是更早版本的视频），不补图"
       }
       Copy-Item $stillSrc $dst -Force
+      # 程序看到 intro.mp4 比图新 2 秒以上就当换过视频、不用图；内容已经核对一致，把图的时间对齐到本地视频
+      (Get-Item (Join-Path $dst 'intro-last.png')).LastWriteTimeUtc = (Get-Item $localIntro).LastWriteTimeUtc
+      Remove-Item $skipMark -Force -ErrorAction SilentlyContinue
     }
   } catch {
     if ($needMedia) { throw }
