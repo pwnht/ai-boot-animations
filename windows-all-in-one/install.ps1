@@ -17,7 +17,7 @@ if (-not (Test-Path $run)) { New-Item -Path $run -Force | Out-Null }   # 有的�
 
 # 0. 动画素材（intro.mp4 / loop.mp4 / loop-x2.mp4）不放在本仓库里：缺的话从原作者仓库的 Release 下载对应的 Windows 包，
 #    原样取出（文件一个字节都不改）。素材的授权和来源见 assets\<应用>\LICENSE.md、CREDITS.md
-#    still = $true 表示这个 tag 的包里带 intro-last.png：旧安装缺这张图时会重新下一次包、连视频一起换成同一版
+#    still = $true 表示这个 tag 的包里带 intro-last.png：旧安装缺这张图时会重新下一次包，本地开屏视频跟包里一模一样才补图
 #    （单独版发了带图的新版后，把 tag 升上去、still 改成 $true）
 $releases = [ordered]@{
   claude      = @{ tag = 'v1.2.6';        zip = 'ClaudeBootAnimation-Windows.zip';      still = $false }
@@ -29,9 +29,11 @@ $media = @('intro.mp4', 'loop.mp4', 'loop-x2.mp4')
 foreach ($k in $releases.Keys) {
   $dst = Join-Path $root "assets\$k"
   $r = $releases[$k]
-  $needMedia = [bool]($media | Where-Object { -not (Test-Path (Join-Path $dst $_)) })
-  # -OnlyAssets 只补缺的视频，不做补图（补图要停掉正在运行的合并版，而 -OnlyAssets 不会再把它开起来）
-  $needStill = $r.still -and -not $OnlyAssets -and -not (Test-Path (Join-Path $dst 'intro-last.png'))
+  $needMedia = [bool]($media | Where-Object { -not (Test-Path (Join-Path $dst $_) -PathType Leaf) })
+  # 换过视频、补不了图的，记下是哪个 tag 判的（intro-last.skip），同一个 tag 下次不再为这张图重下 50MB
+  $skipMark = Join-Path $dst 'intro-last.skip'
+  $needStill = $r.still -and -not (Test-Path (Join-Path $dst 'intro-last.png') -PathType Leaf) -and
+    -not ((Test-Path $skipMark -PathType Leaf) -and ((Get-Content $skipMark -Raw).Trim() -eq $r.tag))
   if (-not $needMedia -and -not $needStill) { continue }
   $url = "https://github.com/wynneceles/ai-boot-animations/releases/download/$($r.tag)/$($r.zip)"
   $tmp = Join-Path $env:TEMP ('aiba-' + [guid]::NewGuid().ToString('N'))
@@ -55,45 +57,18 @@ foreach ($k in $releases.Keys) {
         try { Copy-Item $stillSrc $dst -Force } catch { Write-Warning "取 $k 的开屏最后一帧没成功：$($_.Exception.Message)" }
       }
     } else {
-      # 旧安装补图：四个文件同版一起换。先复制到暂存目录（这一步失败不用停程序），
-      # 再停掉正在用视频的合并版、逐个换上；换到一半失败就把旧文件放回去，放不回去的备份留着并报出位置
-      $stage = Join-Path $dst ('.update-' + [guid]::NewGuid().ToString('N'))
-      New-Item -ItemType Directory -Force -Path $stage | Out-Null
-      $keepStage = $false
-      try {
-        foreach ($f in $files) { Copy-Item (Join-Path $assets.FullName $f) (Join-Path $stage $f) -Force }
-        Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force
-        Get-Process $name -ErrorAction SilentlyContinue | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
-        if (Get-Process $name -ErrorAction SilentlyContinue) { throw "合并版没能停下来，原来的视频没动" }
-        $done = @()
-        try {
-          foreach ($f in $files) {
-            $cur = Join-Path $dst $f
-            if (Test-Path $cur) { Move-Item $cur (Join-Path $stage "$f.old") -Force }
-            $done += $f
-            Move-Item (Join-Path $stage $f) $cur -Force
-          }
-        } catch {
-          $why = $_.Exception.Message
-          $lost = @()
-          foreach ($f in $done) {
-            $cur = Join-Path $dst $f; $old = Join-Path $stage "$f.old"
-            try {
-              if (Test-Path $old) { Move-Item $old $cur -Force -ErrorAction Stop }
-              elseif (Test-Path $cur) { Remove-Item $cur -Force -ErrorAction Stop }
-            } catch { $lost += $f }
-          }
-          if ($lost.Count -gt 0) {
-            $keepStage = $true
-            throw "换到一半失败（$why），$($lost -join '、') 没能放回去，旧文件备份在 $stage（文件名后缀 .old），请手动拷回 $dst"
-          }
-          throw "换到一半失败（$why），已经把原来的视频放回去了"
-        }
-      } finally { if (-not $keepStage) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue } }
+      # 旧安装补图：视频一个都不动，只加这张图。本地 intro.mp4 跟包里的一模一样（没换过的原版视频）才补，
+      # 换过开屏视频的不补：图是原版开屏的最后一帧，配不上自换的视频
+      $localIntro = Join-Path $dst 'intro.mp4'
+      if ((Get-FileHash $localIntro -Algorithm SHA256).Hash -ne (Get-FileHash (Join-Path $assets.FullName 'intro.mp4') -Algorithm SHA256).Hash) {
+        Set-Content $skipMark $r.tag
+        throw "本地的 intro.mp4 跟 $($r.tag) 里的不一样（换过开屏视频，或者是更早版本的视频），不补图"
+      }
+      Copy-Item $stillSrc $dst -Force
     }
   } catch {
     if ($needMedia) { throw }
-    Write-Warning "补 $k 的开屏最后一帧没成功：$($_.Exception.Message)。先接着装；「背景停在开屏最后一帧」会退回放循环"
+    Write-Warning "没给 $k 补开屏最后一帧：$($_.Exception.Message)。先接着装；「背景停在开屏最后一帧」会退回放循环"
   } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 foreach ($k in $releases.Keys) {
