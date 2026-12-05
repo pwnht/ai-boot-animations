@@ -10,6 +10,11 @@ on:
     branches: [main]
     paths: ['windows-all-in-one/**', '.github/workflows/windows-all-in-one.yml']
   workflow_dispatch:
+    inputs:
+      real_release:
+        description: 'One-line install test downloads the real Release asset pinned in web-install.ps1'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -146,8 +151,8 @@ jobs:
           Copy-Item windows-all-in-one\build.ps1, windows-all-in-one\install.ps1, windows-all-in-one\uninstall.ps1, windows-all-in-one\README.md, LICENSE $stage
           $zip = "$env:TEMP\AIBootAnimations-Windows.zip"
           Compress-Archive -Path $stage -DestinationPath $zip -Force
-          $env:GBA_ZIP_URL = ([Uri]$zip).AbsoluteUri
-          $env:GBA_DIR = "$env:TEMP\webinst"
+          if ('${{ inputs.real_release }}' -eq 'true') { Write-Host 'using the real Release asset' } else { $env:GBA_ZIP_URL = ([Uri]$zip).AbsoluteUri }
+          $env:GBA_DIR = "$env:RUNNER_TEMP\webinst"   # TEMP is an 8.3 short path (RUNNER~1), the Run key gets the long one
           $app = "$env:GBA_DIR\AIBootAnimations"
           $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
           foreach ($round in 1, 2) {
@@ -165,6 +170,32 @@ jobs:
             Write-Host "round $round ok"
           }
           Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
+          # the installed copy must use loop-x2.mp4 (overlap) and intro-last.png (static): file times survived zip + copy
+          $log = "$env:LOCALAPPDATA\AIBootAnimations\log.txt"
+          $cfg = "$env:APPDATA\AIBootAnimations\settings.json"
+          $saved = $null; if (Test-Path $cfg) { $saved = [IO.File]::ReadAllBytes($cfg) }
+          function Text([int[]]$cp) { -join ($cp | ForEach-Object { [char]$_ }) }
+          $missing = Text @(0x9759,0x6001,0x80CC,0x666F,0x7528,0x4E0D,0x4E86)
+          $staticEntry = Text @(0x76F4,0x63A5,0x5F00,0x542F,0x5FAA,0x73AF,0x80CC,0x666F,0xFF08,0x9759,0x6001,0x80CC,0x666F,0xFF09)
+          try {
+            foreach ($static in $false, $true) {
+              Set-Content $cfg ('{ "staticBackground" : ' + "$static".ToLower() + ', "loopBackground" : true, "playIntro" : true }') -Encoding ASCII
+              $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
+              $np = Start-Process notepad -WindowStyle Maximized -PassThru
+              Start-Sleep 3
+              $p = Start-Process "$app\AIBootAnimations.exe" -PassThru -ArgumentList '--target-title Notepad --profile gpt --play loop --exit-after 8'
+              if (-not $p.WaitForExit(60000)) { $p | Stop-Process -Force }
+              Stop-Process $np -Force
+              $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
+              $new | ForEach-Object { Write-Host $_ }
+              if ($static) {
+                if ($new | Where-Object { $_.Contains($missing) }) { throw "installed copy: intro-last.png not used" }
+                if (-not ($new | Where-Object { $_.Contains($staticEntry) })) { throw "installed copy: static entry log missing" }
+              } elseif (-not ($new | Where-Object { $_.Contains('loop-x2.mp4') })) { throw "installed copy: loop-x2.mp4 not used" }
+            }
+          } finally {
+            if ($null -ne $saved) { [IO.File]::WriteAllBytes($cfg, $saved) } else { Remove-Item $cfg -ErrorAction SilentlyContinue }
+          }
       - name: 上传截图和日志
         if: always()
         run: |
