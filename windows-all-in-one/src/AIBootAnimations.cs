@@ -22,6 +22,10 @@
 //     托盘右键菜单改成 WPF 小窗口（TrayMenu.xaml，只有「启动设置 / 退出」）；exe 加上程序图标（Icons.Logo → app.ico）。
 //
 //   2026-11-28 同步 Windows 单独版的播放器换新、分层外壳、窗口事件和性能采样，加入 DeepSeek Harness。
+//   2026-12-05 同步 Windows 单独版到 main（2ea3038）：「背景停在开屏最后一帧」静态背景（#13）；没人操作快到熄屏时、
+//     浮层被上层窗口盖住九成以上时、目标窗口看不见时自动暂停循环背景，手动暂停 / 继续优先（#7、#17）；浮层显示后挪回
+//     目标窗口正上方（#16）；双显卡可在托盘和「设定」里切换渲染显卡，切完自动重启并接着放（#9）。
+//     静态背景按应用可单独设（托盘二级菜单），总开关在「启动设置」左栏。
 //   2026-11-28 托盘右键改成两级菜单：一级选应用，二级是原版单独小程序那套设置（去掉 TrayMenu.xaml）；
 //     播放开屏、保留背景、不透明度、音量可以每个应用单独设（没单独设的跟着「启动设置」里的总设置）；
 //     托盘图标和程序图标改用 Claude 版的三颗金色小星星。安装时发现原版小程序先问再卸。
@@ -348,6 +352,7 @@ namespace AIBootAnimations
     {
         public bool PlayIntro = true;
         public bool LoopBackground = true;
+        public bool StaticBackground;         // 静态背景：开屏放完后停在开屏最后一帧，不放循环视频（播放器全关，不解码）
         public double FadeStartSeconds;
         public double FadeDurationSeconds = 1.2;
         public double ResidualAlpha = 0.1;
@@ -371,7 +376,7 @@ namespace AIBootAnimations
         public double SubtitleWidthRatio = 0.6;
         public List<Subtitle> Subtitles;
         // 托盘二级菜单里单独给这个应用调的值；null = 跟着「启动设置」里的总设置走
-        public bool? PlayIntro, LoopBackground;
+        public bool? PlayIntro, LoopBackground, StaticBackground;
         public double? ResidualAlpha, IntroVolume;
 
         public AppSettings(Profile p) { FadeStartSeconds = p.FadeStartSeconds; ShowSubtitles = p.ShowSubtitles; Subtitles = p.MakeSubtitles(); }
@@ -382,6 +387,7 @@ namespace AIBootAnimations
     {
         public bool PlayIntro = true;            // 应用启动时播放开屏动画
         public bool LoopBackground = true;       // 开屏后保留半透明循环背景
+        public bool StaticBackground;            // 背景停在开屏最后一帧（不放循环视频，省电）
         public double ResidualAlpha = 0.10;      // 循环背景不透明度。原版默认 25%，压字太明显，预设 10%
         public double IntroVolume = 0;           // 开屏音量（再乘系统音量）。默认静音
         public string ContrastMode = "light";    // 背景适配：light 浅色（去背景 + 调色）/ off 原样
@@ -407,6 +413,7 @@ namespace AIBootAnimations
             return new Config
             {
                 PlayIntro = a.PlayIntro ?? PlayIntro, LoopBackground = a.LoopBackground ?? LoopBackground,
+                StaticBackground = a.StaticBackground ?? StaticBackground,
                 ResidualAlpha = a.ResidualAlpha ?? ResidualAlpha, IntroVolume = a.IntroVolume ?? IntroVolume,
                 FadeStartSeconds = a.FadeStartSeconds, FadeDurationSeconds = a.FadeDurationSeconds,
                 ShowSubtitles = a.ShowSubtitles, SubtitleFadeSeconds = a.SubtitleFadeSeconds, SubtitleWidthRatio = a.SubtitleWidthRatio,
@@ -464,6 +471,7 @@ namespace AIBootAnimations
         {
             PlayIntro = B(d, "playIntro", PlayIntro);
             LoopBackground = B(d, "loopBackground", LoopBackground);
+            StaticBackground = B(d, "staticBackground", StaticBackground);
             ResidualAlpha = Clamp(D(d, "residualAlpha", ResidualAlpha), 0, 0.8);
             IntroVolume = Clamp(D(d, "introVolume", IntroVolume), 0, 1);
             ContrastMode = S(d, "contrastMode", ContrastMode) == "off" ? "off" : "light";   // 上一版的「自动」「深色」都并入浅色
@@ -484,7 +492,7 @@ namespace AIBootAnimations
         static void ReadApp(AppSettings a, Dictionary<string, object> d)
         {
             a.Enabled = B(d, "enabled", a.Enabled);
-            a.PlayIntro = NB(d, "playIntro"); a.LoopBackground = NB(d, "loopBackground");
+            a.PlayIntro = NB(d, "playIntro"); a.LoopBackground = NB(d, "loopBackground"); a.StaticBackground = NB(d, "staticBackground");
             a.ResidualAlpha = ND(d, "residualAlpha", 0, 0.8); a.IntroVolume = ND(d, "introVolume", 0, 1);
             a.FadeStartSeconds = D(d, "fadeStartSeconds", a.FadeStartSeconds);
             a.FadeDurationSeconds = D(d, "fadeDurationSeconds", a.FadeDurationSeconds);
@@ -518,7 +526,9 @@ namespace AIBootAnimations
                     var d = Parse(File.ReadAllText(f, Encoding.UTF8));
                     if (d == null) continue;
                     ReadApp(Of(p), d);
-                    Of(p).PlayIntro = null; Of(p).LoopBackground = null; Of(p).ResidualAlpha = null; Of(p).IntroVolume = null;
+                    Of(p).PlayIntro = null; Of(p).LoopBackground = null; Of(p).StaticBackground = null; Of(p).ResidualAlpha = null; Of(p).IntroVolume = null;
+                    // 原版里给这个应用开过「背景停在开屏最后一帧」：只对它保留（其他应用照常放循环）
+                    if (B(d, "staticBackground", false)) Of(p).StaticBackground = true;
                     if (!any)
                     {
                         PlayIntro = B(d, "playIntro", PlayIntro);
@@ -559,6 +569,7 @@ namespace AIBootAnimations
                 sb.Append("  \"loopBackground\" : " + L(LoopBackground) + ",\n");
                 sb.Append("  \"playIntro\" : " + L(PlayIntro) + ",\n");
                 sb.Append("  \"residualAlpha\" : " + N(ResidualAlpha) + ",\n");
+                sb.Append("  \"staticBackground\" : " + L(StaticBackground) + ",\n");
                 sb.Append("  \"trayTipShown\" : " + L(TrayTipShown) + ",\n");
                 sb.Append("  \"apps\" : {\n");
                 for (int i = 0; i < profiles.Count; i++)
@@ -568,6 +579,7 @@ namespace AIBootAnimations
                     sb.Append("      \"enabled\" : " + L(a.Enabled) + ",\n");
                     if (a.PlayIntro.HasValue) sb.Append("      \"playIntro\" : " + L(a.PlayIntro.Value) + ",\n");
                     if (a.LoopBackground.HasValue) sb.Append("      \"loopBackground\" : " + L(a.LoopBackground.Value) + ",\n");
+                    if (a.StaticBackground.HasValue) sb.Append("      \"staticBackground\" : " + L(a.StaticBackground.Value) + ",\n");
                     if (a.ResidualAlpha.HasValue) sb.Append("      \"residualAlpha\" : " + N(a.ResidualAlpha.Value) + ",\n");
                     if (a.IntroVolume.HasValue) sb.Append("      \"introVolume\" : " + N(a.IntroVolume.Value) + ",\n");
                     sb.Append("      \"fadeDurationSeconds\" : " + N(a.FadeDurationSeconds) + ",\n");
@@ -598,6 +610,8 @@ namespace AIBootAnimations
     /// 双显卡笔记本上 Windows 默认让新程序用核显，播 4K 视频会掉帧。
     /// 启动时检查有没有两块以上显卡：有，就在「设置 → 系统 → 显示 → 图形」里把本程序设为「高性能」（等同用户手动去选）。
     /// 用户自己在那里选过（不管选了什么）就不再动；只有一块显卡什么都不做。卸载时 uninstall.ps1 会删掉这一项。
+    /// 双显卡机器差别很大（有的屏幕接在核显上，独显画完还要再搬一道，反而更费 CPU，#9），
+    /// 所以托盘菜单和设置窗口里可以自己选「让 Windows 决定 / 省电 / 高性能」，选完自动重启小程序生效。
     public static class GpuPref
     {
         const string Key = @"Software\Microsoft\DirectX\UserGpuPreferences";
@@ -611,13 +625,58 @@ namespace AIBootAnimations
                     if (k == null) return;
                     var cur = k.GetValue(exe) as string;
                     if (cur != null) { Log.W("显卡偏好已有设置（" + cur + "），不改动"); return; }
-                    var gpus = ListGpus();
+                    var gpus = ListGpus(); GpuPref.gpus = gpus;
                     if (gpus.Count < 2) { Log.W("显卡：" + (gpus.Count == 0 ? "未识别" : string.Join("、", gpus)) + "，不用切换独显"); return; }
                     k.SetValue(exe, "GpuPreference=2;", RegistryValueKind.String);
                     Log.W("检测到多块显卡（" + string.Join("、", gpus) + "），已设为用高性能显卡渲染");
                 }
             }
             catch (Exception ex) { Log.W("独显设置失败：" + ex.Message); }
+        }
+
+        /// 用户手动选的渲染显卡：0 = 让 Windows 决定，1 = 省电（核显），2 = 高性能（独显）；-1 = 还没设过
+        public static int Current()
+        {
+            try
+            {
+                string exe = Process.GetCurrentProcess().MainModule.FileName;
+                using (var k = Registry.CurrentUser.OpenSubKey(Key))
+                {
+                    var cur = k == null ? null : k.GetValue(exe) as string;
+                    if (cur == null) return -1;
+                    var m = System.Text.RegularExpressions.Regex.Match(cur, @"GpuPreference=(\d)");
+                    return m.Success ? int.Parse(m.Groups[1].Value) : -1;
+                }
+            }
+            catch { return -1; }
+        }
+
+        /// 写进「设置 → 系统 → 显示 → 图形」里本程序的那一项（和用户在系统设置里手动选一样），下次启动生效
+        public static bool Set(int pref)
+        {
+            try
+            {
+                string exe = Process.GetCurrentProcess().MainModule.FileName;
+                using (var k = Registry.CurrentUser.CreateSubKey(Key))
+                {
+                    if (k == null) return false;
+                    k.SetValue(exe, "GpuPreference=" + pref + ";", RegistryValueKind.String);
+                }
+                Log.W("渲染显卡改为：" + Name(pref));
+                return true;
+            }
+            catch (Exception ex) { Log.W("渲染显卡设置失败：" + ex.Message); return false; }
+        }
+
+        public static readonly string[] Names = { "让 Windows 决定", "省电（核显）", "高性能（独显）" };
+        public static string Name(int pref) { return pref >= 0 && pref < Names.Length ? Names[pref] : "未设置"; }
+
+        /// 有两块以上真实显卡才显示切换项（只有一块时选什么都一样）
+        static List<string> gpus;
+        public static bool HasChoice()
+        {
+            try { if (gpus == null) gpus = ListGpus(); } catch { gpus = new List<string>(); }
+            return gpus.Count >= 2;
         }
 
         /// 列出真实显卡（排除远程桌面、虚拟显示器这类假适配器）
@@ -678,6 +737,7 @@ namespace AIBootAnimations
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
         [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
+        [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr h, out uint key, out byte alpha, out uint flags);
         public delegate void WinEventProc(IntPtr hook, uint ev, IntPtr h, int idObject, int idChild, uint thread, uint time);
         [DllImport("user32.dll")] public static extern IntPtr SetWinEventHook(uint evMin, uint evMax, IntPtr mod, WinEventProc proc, uint pid, uint tid, uint flags);
         [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr hook);
@@ -722,6 +782,22 @@ namespace AIBootAnimations
         [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
         [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr h, ref MONITORINFO mi);
         [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr h, int type, out uint x, out uint y);
+        public delegate bool MonitorEnumProc(IntPtr mon, IntPtr dc, IntPtr rect, IntPtr data);
+        [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorEnumProc cb, IntPtr data);
+
+        /// 所有显示器的整块区域（真实像素），算浮层还有多少露在屏幕上用
+        public static bool AllMonitorRects(List<RECT> rects)
+        {
+            bool ok = EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate (IntPtr mon, IntPtr dc, IntPtr rect, IntPtr data)
+            {
+                var mi = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
+                if (!GetMonitorInfo(mon, ref mi)) return false;
+                if (mi.rcMonitor.Right > mi.rcMonitor.Left && mi.rcMonitor.Bottom > mi.rcMonitor.Top)
+                    rects.Add(mi.rcMonitor);
+                return true;
+            }, IntPtr.Zero);
+            return ok && rects.Count > 0;
+        }
 
         /// 某一点所在屏幕的工作区（去掉任务栏），真实像素
         public static RECT WorkAreaAt(POINT p)
@@ -758,9 +834,60 @@ namespace AIBootAnimations
         public const int GWL_EXSTYLE = -20, GWLP_HWNDPARENT = -8;
         public const long WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_LAYERED = 0x80000, WS_EX_NOACTIVATE = 0x8000000, WS_EX_APPWINDOW = 0x40000;
         public const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40, SWP_NOOWNERZORDER = 0x200;
-        public const uint LWA_ALPHA = 2, GW_OWNER = 4;
+        public const uint LWA_ALPHA = 2, GW_OWNER = 4, GW_HWNDPREV = 3;   // GW_HWNDPREV：叠放顺序里紧挨在上面的那个窗口
+        public const long WS_EX_TOPMOST = 0x8;
+        [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+        [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO li);
+        [StructLayout(LayoutKind.Sequential)] struct SYSTEM_POWER_STATUS { public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag; public int BatteryLifeTime, BatteryFullLifeTime; }
+        [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS s);
+        [DllImport("powrprof.dll")] static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr scheme);
+        [DllImport("powrprof.dll")] static extern uint PowerReadACValueIndex(IntPtr root, IntPtr scheme, ref Guid sub, ref Guid setting, out uint v);
+        [DllImport("powrprof.dll")] static extern uint PowerReadDCValueIndex(IntPtr root, IntPtr scheme, ref Guid sub, ref Guid setting, out uint v);
+        [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+        static readonly Guid GUID_VIDEO_SUBGROUP = new Guid("7516B95F-F776-4464-8C53-06167F40CC99");
+        static readonly Guid GUID_VIDEO_POWERDOWN_TIMEOUT = new Guid("3C0BC021-C8A8-4E07-A973-6B14CBCB2B7E");
+
+        /// 用户多久没碰键盘鼠标了，毫秒
+        public static long IdleMs()
+        {
+            var li = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO)) };
+            if (!GetLastInputInfo(ref li)) return -1;   // 读不到：调用方当作不知道，不暂停也不恢复
+            return unchecked((uint)Environment.TickCount - li.dwTime);
+        }
+
+        /// 当前电源计划里「多久不操作就关显示器」（插电 / 用电池分开），秒；设成「从不」或读不到返回 0
+        public static int DisplayOffAfterSec()
+        {
+            IntPtr scheme = IntPtr.Zero;
+            try
+            {
+                if (PowerGetActiveScheme(IntPtr.Zero, out scheme) != 0) return 0;
+                Guid sub = GUID_VIDEO_SUBGROUP, set = GUID_VIDEO_POWERDOWN_TIMEOUT; uint v;
+                SYSTEM_POWER_STATUS ps;
+                bool battery = GetSystemPowerStatus(out ps) && ps.ACLineStatus == 0;
+                uint r = battery ? PowerReadDCValueIndex(IntPtr.Zero, scheme, ref sub, ref set, out v)
+                                 : PowerReadACValueIndex(IntPtr.Zero, scheme, ref sub, ref set, out v);
+                return r == 0 && v > 0 ? (int)Math.Min(v, 86400u) : 0;
+            }
+            catch { return 0; }
+            finally { if (scheme != IntPtr.Zero) LocalFree(scheme); }
+        }
 
         public static long GetLong(IntPtr h, int i) { return IntPtr.Size == 8 ? GetWindowLongPtr64(h, i).ToInt64() : GetWindowLong32(h, i); }
+
+        /// 整窗透明、不挡视线的窗口：分层 + 鼠标穿透（透明壁纸、桌面挂件这类铺满全屏的装饰浮层，
+        /// 如 ChatGPT-Sun-Wallpaper，ex=0x080800A0，算成遮挡会让动画一开就停、永远不放），或分层且透明度为 0
+        public static bool FullyTransparent(IntPtr h)
+        {
+            long ex = GetLong(h, GWL_EXSTYLE);
+            if ((ex & WS_EX_LAYERED) == 0) return false;
+            if ((ex & WS_EX_TRANSPARENT) != 0) return true;
+            uint key, flags;
+            byte alpha;
+            return GetLayeredWindowAttributes(h, out key, out alpha, out flags)
+                && (flags & LWA_ALPHA) != 0
+                && alpha == 0;
+        }
         public static void SetLong(IntPtr h, int i, long v)
         {
             if (IntPtr.Size == 8) SetWindowLongPtr64(h, i, new IntPtr(v)); else SetWindowLong32(h, i, (int)v);
@@ -1017,6 +1144,14 @@ namespace AIBootAnimations
         // 开屏音量渐变
         double volFrom, volTo; DateTime volT0; double volDur = -1;
 
+        // ── 静态背景：开屏放完后盖一张开屏最后一帧（assets\<应用>\intro-last.png），循环播放器全部关掉，不再解码 ──
+        Image still;                 // 盖在视频上面的静态图
+        Image stillGone;             // 正在淡出撤掉的静态图（这时又打开静态背景就把它接回来）
+        bool isStatic, stillLeaving; // stillLeaving：关掉静态背景后，新播放器稳稳动起来之前静态图先盖着
+        bool introClosing;           // 开屏播放器已经在淡出 / 已经关掉
+        int staticToken;
+        bool stillMissingLogged;
+
         string Asset(string name) { return Path.Combine(profile.AssetsDir, name); }
         void L(string msg) { Log.W("[" + profile.AppName + "] " + msg); }
 
@@ -1033,11 +1168,9 @@ namespace AIBootAnimations
                 && !(File.Exists(single) && File.GetLastWriteTimeUtc(single) > File.GetLastWriteTimeUtc(x2).AddSeconds(2));
             loopFile = overlapLoop ? "loop-x2.mp4" : "loop.mp4";
             L(overlapLoop ? "循环段：重叠交接（loop-x2.mp4）" : "循环段：放完再接（loop.mp4）");
-            loopA = MakeLoopPlayer();
-            loopB = MakeLoopPlayer();
-            Panel.SetZIndex(loopA, 1); Panel.SetZIndex(loopB, 0);
-            grid.Children.Add(loopA); grid.Children.Add(loopB);
-            activeLoop = loopA;
+            // 直接开背景 + 静态背景：根本不建循环播放器，直接盖最后一帧
+            BitmapSource startStill = !withIntro && config.StaticBackground ? LoadStill() : null;
+            if (startStill == null) CreateLoops();
 
             if (withIntro)
             {
@@ -1064,7 +1197,7 @@ namespace AIBootAnimations
             }
 
             CreateSurface();
-            waitFrame = !withIntro && !PerPixel;
+            waitFrame = !withIntro && !PerPixel && startStill == null; // 静态图不用等视频出帧
             Follow(true);
             if (phase == Phase.Done) return;
             long st = Native.GetLong(overlayH, Native.GWL_EXSTYLE);
@@ -1078,11 +1211,12 @@ namespace AIBootAnimations
             }
             else
             {
-                loopA.Play();
                 phase = Phase.Revealed;
+                if (startStill != null) EnterStatic(startStill, 0, 0);
+                else loopA.Play();
                 UpdateEffect();
                 RampAlpha(config.ResidualAlpha, config.FadeDurationSeconds, null);
-                L("直接开启循环背景，窗口 " + Target.Hwnd);
+                L("直接开启循环背景" + (startStill != null ? "（静态背景）" : "") + "，窗口 " + Target.Hwnd);
             }
 
             // 解锁、远程桌面切回、换显示器 / 改分辨率之后，重建一次播放器
@@ -1170,6 +1304,7 @@ namespace AIBootAnimations
             if (host != null) host.Show(); else overlay.Show();
             EnsureOverlayStyle(true);
             if (hidden) ShowAll(false);
+            else StackAboveTarget(); // #16：刚显示出来的浮层在所有普通窗口最上面，挪回目标窗口正上方
         }
 
         void OnHostClosed(object sender, WF.FormClosedEventArgs e)
@@ -1230,13 +1365,13 @@ namespace AIBootAnimations
         bool Busy()
         {
             if (paused) return alphaDur >= 0 || volDur >= 0;
-            if (!introGone || alphaDur >= 0 || volDur >= 0 || swapFrom != null || handTo != null || retiring != null || pendingAt > 0 || waitFrame) return true;
-            if (overlapLoop && activeLoop != null && !paused && activeLoop.NaturalDuration.HasTimeSpan)
+            if (!introGone || alphaDur >= 0 || volDur >= 0 || swapFrom != null || handTo != null || retiring != null || (pendingAt > 0 && !hidden) || waitFrame) return true;
+            if (overlapLoop && activeLoop != null && !hidden && activeLoop.NaturalDuration.HasTimeSpan)
             {
                 double half = activeLoop.NaturalDuration.TimeSpan.TotalSeconds / 2, pos = activeLoop.Position.TotalSeconds;
                 if (pos >= half - handLead - 0.3) return true;
             }
-            if (!overlapLoop && activeLoop != null && activeLoop.NaturalDuration.HasTimeSpan
+            if (!overlapLoop && activeLoop != null && !hidden && activeLoop.NaturalDuration.HasTimeSpan
                 && activeLoop.Position.TotalSeconds >= activeLoop.NaturalDuration.TimeSpan.TotalSeconds - 0.3) return true;
             return Dev.LoopCutSec > 0;
         }
@@ -1301,7 +1436,7 @@ namespace AIBootAnimations
                 m.MediaOpened += delegate
                 {
                     if (primed) return; primed = true;
-                    if ((m != activeLoop && m != handTo) || phase == Phase.Intro) { m.Pause(); m.Position = TimeSpan.Zero; }
+                    if ((m != activeLoop && m != handTo) || phase == Phase.Intro || paused) { m.Pause(); m.Position = TimeSpan.Zero; }
                 };
                 m.Play();
             }
@@ -1317,6 +1452,135 @@ namespace AIBootAnimations
         }
 
         MediaElement OtherLoop(MediaElement m) { return m == loopA ? loopB : loopA; }
+
+        /// 建两个循环播放器，loopA 上场（MakePlayer 里已经 Play 了；activeLoop 是它，打开后不会被停在第一帧）
+        void CreateLoops()
+        {
+            loopA = MakeLoopPlayer();
+            loopB = MakeLoopPlayer();
+            Panel.SetZIndex(loopA, 1); Panel.SetZIndex(loopB, 0);
+            grid.Children.Add(loopA); grid.Children.Add(loopB);
+            activeLoop = loopA;
+        }
+
+        // ── 静态背景 ──
+
+        /// 开屏最后一帧：单独版发布包里跟视频一起带的 intro-last.png（release.sh 用 ffmpeg 从 intro.mp4 抽出来），安装时一起取过来。
+        /// 用户换了自己的 intro.mp4（比图片新）就不用这张图，免得停在对不上的画面上，照常放循环
+        BitmapSource LoadStill()
+        {
+            string png = Asset("intro-last.png"), mp4 = Asset("intro.mp4");
+            string why = null;
+            try
+            {
+                if (!File.Exists(png)) why = "没有 intro-last.png";
+                else if (File.Exists(mp4) && File.GetLastWriteTimeUtc(mp4) > File.GetLastWriteTimeUtc(png).AddSeconds(2)) why = "intro.mp4 比 intro-last.png 新（换过开屏视频）";
+                else
+                {
+                    var b = new BitmapImage();
+                    b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.UriSource = new Uri(png, UriKind.Absolute); b.EndInit();
+                    b.Freeze();
+                    return b;
+                }
+            }
+            catch (Exception ex) { why = "intro-last.png 读不了：" + ex.Message; }
+            if (!stillMissingLogged) { stillMissingLogged = true; L(why + "，静态背景用不了，照常放循环"); }
+            return null;
+        }
+
+        /// 按设置切换：开着静态背景且开屏已放完 → 盖上最后一帧；关掉 → 恢复循环。重复调用没关系（拖滑块时什么都不做）
+        void UpdateStatic(double fade)
+        {
+            if (phase != Phase.Revealed) return;
+            if (config.StaticBackground && !isStatic)
+            {
+                // 开屏尾巴还在放：等它放完自然定格。被「暂停」停在半路的话等不到放完，直接定格到最后一帧
+                if (!introGone && !paused) return;
+                var img = LoadStill();
+                if (img == null) return;
+                if (!introGone) { introGone = true; HideSubtitles(); }
+                EnterStatic(img, fade, fade);
+            }
+            else if (!config.StaticBackground && isStatic) LeaveStatic();
+        }
+
+        /// 盖上最后一帧（fade 秒淡入），stopAfter 秒后把所有播放器停掉关掉——不只是暂停，解码器都释放
+        void EnterStatic(BitmapSource img, double fade, double stopAfter)
+        {
+            isStatic = true;
+            int token = ++staticToken;
+            paused = false; userPaused = false; // 静态背景本来就不动，「暂停」用不上；关掉静态背景后循环照常放
+            pendingAt = 0;               // 排着的重建作废
+            waitFrame = false;           // 不等视频出帧了
+            stillLeaving = false;
+            if (still == null && stillGone != null) { still = stillGone; stillGone = null; } // 刚关掉又打开：接回正在淡出的那张
+            if (still == null)
+            {
+                still = new Image { Source = img, Stretch = Stretch.UniformToFill, Opacity = fade > 0 ? 0 : 1 }; // 跟视频一样铺满裁切
+                RenderOptions.SetBitmapScalingMode(still, BitmapScalingMode.HighQuality);
+                Panel.SetZIndex(still, 5);
+                grid.Children.Add(still);
+            }
+            // 从它现在的透明度接着淡入（还盖着的就不会先变透明再淡回来）
+            if (fade > 0) still.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, TimeSpan.FromSeconds(fade)));
+            else { still.BeginAnimation(UIElement.OpacityProperty, null); still.Opacity = 1; }
+            Action stop = delegate
+            {
+                if (!isStatic || token != staticToken || phase == Phase.Done) return;
+                DropCandidate();
+                swapFrom = null; swapTo = null; handFrom = null; handTo = null;
+                foreach (var m in new[] { loopA, loopB, retiring }) DisposePlayer(m);
+                loopA = null; loopB = null; activeLoop = null; retiring = null;
+                if (intro != null) { introClosing = true; try { intro.Visibility = Visibility.Collapsed; intro.Stop(); intro.Close(); } catch { } }
+                L("静态背景：停在开屏最后一帧，播放器已全部关掉");
+            };
+            if (stopAfter <= 0) { stop(); return; }
+            var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(stopAfter) };
+            t.Tick += delegate { t.Stop(); stop(); };
+            t.Start();
+        }
+
+        /// 关掉静态背景：重新建播放器从循环开头放（循环片头接的就是开屏片尾），新播放器稳稳走起来后再撤静态图
+        void LeaveStatic()
+        {
+            isStatic = false;
+            ++staticToken;
+            L("静态背景关掉，恢复循环背景");
+            // 静态背景期间停掉了遮挡和空闲检查，清掉可能过期的原因（保留 AutoHidden 和手动「继续」豁免），下一轮立刻重查；
+            // 已经消失的原因会在重查时连同豁免一起清掉，仍成立的继续沿用豁免
+            autoWhy &= ~(AutoCovered | AutoIdle);
+            nextCheckCoverTime = 0; nextIdleCheckMs = 0;
+            if (loopA == null) CreateLoops();   // 播放器已经关掉了就重建
+            else if (activeLoop != null) activeLoop.Play(); // 还在淡入、没来得及关：接着放（进静态前若暂停过，这里恢复）
+            if (intro != null && !introClosing)
+            {
+                // 开屏播放器还没关（开屏尾巴暂停在半路时开了又马上关）：它垫在静态图下面、盖在循环上面，淡出关掉
+                introClosing = true;
+                var iv = intro;
+                var f = new DoubleAnimation(0, TimeSpan.FromSeconds(0.25));
+                f.Completed += delegate { iv.Visibility = Visibility.Collapsed; try { iv.Stop(); iv.Close(); } catch { } };
+                iv.BeginAnimation(UIElement.OpacityProperty, f);
+            }
+            lastMoveMs = clock.ElapsedMilliseconds; lastPos = -1; // 卡住检测从现在重新算
+            if (still != null) stillLeaving = true;
+        }
+
+        /// 新播放器稳稳走过 1 秒才撤静态图，0.25 秒淡出（跟 CheckRetire 同样的经验：刚开始那零点几秒画面还可能黑一两帧）。
+        /// 一直不动就一直盖着静态图，不按时间硬撤（不然露出黑底）；播放器卡住由 Watchdog 照常重建，新的动起来再撤
+        void CheckStillLeave(long now)
+        {
+            if (!stillLeaving || still == null || hidden) return;
+            if (activeLoop == null) return;
+            // 走过 1 秒（循环片本身不到 2 秒的话走过一半）才撤；这期间被「暂停」了，画面出来了就撤（暂停时进度不会再走）
+            double need = activeLoop.NaturalDuration.HasTimeSpan ? Math.Min(1.0, activeLoop.NaturalDuration.TimeSpan.TotalSeconds / 2) : 1.0;
+            if (paused) need = 0.1;
+            if (activeLoop.Position.TotalSeconds < need) return;
+            stillLeaving = false;
+            var s = still; still = null; stillGone = s;
+            var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(0.25));
+            fade.Completed += delegate { if (stillGone == s) { stillGone = null; grid.Children.Remove(s); } };
+            s.BeginAnimation(UIElement.OpacityProperty, fade);
+        }
 
         void OnLoopEnded(object s, RoutedEventArgs e)
         {
@@ -1335,7 +1599,7 @@ namespace AIBootAnimations
             if (onStage) LaterRebuild("播放器报错", 500);
             else disp.BeginInvoke(new Action(delegate
             {
-                if (phase != Phase.Done && phase != Phase.Ending && (m == loopA || m == loopB)
+                if (phase != Phase.Done && phase != Phase.Ending && !isStatic && (m == loopA || m == loopB)
                     && m != activeLoop && m != handTo && m != swapTo && m != swapFrom) ReplaceStandby(m);
             }));
         }
@@ -1396,6 +1660,7 @@ namespace AIBootAnimations
             {
                 // 开屏 0.25 秒淡出再关（跟重建时撤旧画面一样）。以前一下子收掉，云端录屏偶尔在这一刻漏出一帧黑
                 var iv = intro;
+                introClosing = true;
                 var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(0.25));
                 fade.Completed += delegate { iv.Visibility = Visibility.Collapsed; iv.Stop(); iv.Close(); };
                 iv.BeginAnimation(UIElement.OpacityProperty, fade);
@@ -1417,7 +1682,7 @@ namespace AIBootAnimations
         // 每帧检查重叠交接（只在有 loop-x2.mp4 时）
         void CheckHandoff()
         {
-            if (paused || !overlapLoop || phase == Phase.Done || !introGone || swapFrom != null || activeLoop == null) return;
+            if (paused || isStatic || !overlapLoop || phase == Phase.Done || !introGone || swapFrom != null || activeLoop == null) return; // 静态背景淡入期间不再开新的交接
             if (handFrom != null && handFrom != activeLoop) { handFrom = null; handTo = null; } // 被重建 / 老办法接走了
             var cur = activeLoop;
             if (!cur.NaturalDuration.HasTimeSpan) return;
@@ -1512,7 +1777,7 @@ namespace AIBootAnimations
         void LaterRebuild(string why) { LaterRebuild(why, 2000); }
         void LaterRebuild(string why, int delayMs)
         {
-            if (phase == Phase.Done || phase == Phase.Ending) return;
+            if (phase == Phase.Done || phase == Phase.Ending || isStatic) return; // 静态背景没有播放器，不用重建
             pendingWhy = why;
             pendingAt = clock.ElapsedMilliseconds + delayMs;
         }
@@ -1522,7 +1787,7 @@ namespace AIBootAnimations
         /// 前三次隔 8 秒，之后隔 1 分钟（比如显示器关着、或者这台电脑根本解不了这个视频），返回 false 表示这次先不重建
         bool RebuildLoops(string why)
         {
-            if (phase == Phase.Done || phase == Phase.Ending) return true;
+            if (phase == Phase.Done || phase == Phase.Ending || isStatic) return true;
             long now = clock.ElapsedMilliseconds;
             long gap = failStreak < 3 ? 8000 : 60000;
             if (lastRecoverMs >= 0 && now - lastRecoverMs < gap) return false;
@@ -1576,7 +1841,7 @@ namespace AIBootAnimations
             nextSampleMs = now + 250;
             bool timerGap = lastSampleMs > 0 && now - lastSampleMs > 2000; // 电脑睡眠、整个程序卡住时计时器没跑，那段不算画面卡住
             lastSampleMs = now;
-            if (timerGap || paused || phase != Phase.Revealed || !introGone || hidden || activeLoop == null)
+            if (timerGap || paused || isStatic || phase != Phase.Revealed || !introGone || hidden || activeLoop == null)
             {
                 lastMoveMs = now; lastPos = -1; // 藏着、暂停着、还在开屏时不算；回来后重新计时
                 return;
@@ -1626,6 +1891,15 @@ namespace AIBootAnimations
         {
             if (introGone || phase == Phase.Done || phase == Phase.Ending) return;
             introGone = true;
+            // 静态背景：不接循环段，最后一帧原样停住，静态图盖上去（和开屏最后一帧是同一张画面，看不出切换）
+            BitmapSource img = config.StaticBackground && config.LoopBackground ? LoadStill() : null;
+            if (img != null)
+            {
+                L("开屏放完，停在最后一帧（静态背景）");
+                if (phase == Phase.Intro) Reveal(false);
+                EnterStatic(img, 0, 0.3); // 静态图先盖上，0.3 秒后再关开屏和循环播放器
+                return;
+            }
             L("开屏放完，接循环段");
             loopA.Play();
             activeLoop = loopA;
@@ -1643,8 +1917,19 @@ namespace AIBootAnimations
             CheckSwap();
             CheckHandoff();
             long now = clock.ElapsedMilliseconds;
+            // 遮挡每秒量一次，免得太频繁
+            if (now >= nextCheckCoverTime)
+            {
+                nextCheckCoverTime = now + 1000;
+                CheckCover();
+            }
             CheckRetire(now);
+            CheckStillLeave(now);
             DevHooks(now);
+            CheckIdle(now);
+            if (StartPaused && phase == Phase.Revealed && introGone && !waitFrame) { StartPaused = false; L("切换显卡前是手动暂停：恢复成手动暂停"); SetPaused(true); }
+            ApplyPause(false); // 几种原因都登记完再统一决定停不停；被时机保护推迟的自动暂停也在这里尽快补上
+            if (phase == Phase.Done) return;
             if (pendingAt > 0 && now >= pendingAt && !hidden && !paused && phase == Phase.Revealed && introGone) // 暂停时先不重建，继续播放后再补
             {
                 pendingAt = RebuildLoops(pendingWhy) ? 0 : now + 1000; // 被退避挡住就过一秒再问
@@ -1692,12 +1977,14 @@ namespace AIBootAnimations
             bool vis = Native.IsWindowVisible(Target.Hwnd) && !Native.IsIconic(Target.Hwnd) && !Native.Cloaked(Target.Hwnd);
             if (!vis)
             {
-                if (!hidden) { hidden = true; ShowAll(false); }
+                if (!hidden) { hidden = true; ShowAll(false); SetAutoReason(AutoHidden, true, "目标窗口看不见了（最小化 / 藏到托盘 / 在别的桌面），循环背景跟着停"); } // 停不停由 Tick 里的 ApplyPause 统一决定
                 return;
             }
             if (hidden)
             {
                 hidden = false; ShowAll(true); force = true;
+                SetAutoReason(AutoHidden, false, "目标窗口又看得见了");
+                nextCheckCoverTime = 0; // 这一轮就重量遮挡：露出来但其实被盖着时，不先放一下再停
                 // 循环背景阶段：先透明再 0.35 秒淡回去，盖住 目标应用还原动画和视频层刚恢复时的那一下
                 if (phase == Phase.Revealed && alphaDur < 0) { SetAlpha(0); RampAlpha(config.ResidualAlpha, 0.35, null); }
             }
@@ -1762,6 +2049,76 @@ namespace AIBootAnimations
         {
             int cmd = show ? 4 /*SW_SHOWNOACTIVATE*/ : 0 /*SW_HIDE*/;
             if (overlayH != IntPtr.Zero) Native.ShowWindow(overlayH, cmd);
+            if (show) StackAboveTarget(); // #16：重新显示也会被放到最上面
+        }
+
+        /// 把浮层挪到目标窗口正上方（只改前后顺序，不动位置、不抢焦点）。
+        /// #16：浮层新建或重新显示时，Windows 会把它放到所有普通窗口的最上面。设成附属窗口只保证它在目标窗口之上、不保证紧挨着，
+        /// 所以目标窗口被别的窗口（比如另一个应用的窗口，四合一里常见：两个应用都开着动画）压着时，浮层会盖到那个窗口上面，直到点一下窗口、系统重排才回去
+        void StackAboveTarget()
+        {
+            if (overlayH == IntPtr.Zero || !Native.IsWindow(Target.Hwnd)) return;
+            IntPtr prev = Native.GetWindow(Target.Hwnd, Native.GW_HWNDPREV);   // 紧挨在目标窗口上面的那个窗口
+            if (prev == overlayH) return;                                       // 已经紧贴着
+            // 上面是置顶窗口（目标自己不是）：目标就是普通窗口里最上面的，浮层放到普通窗口最上面即可；插到置顶窗口后面会把浮层也变成置顶
+            if (prev != IntPtr.Zero && (Native.GetLong(prev, Native.GWL_EXSTYLE) & Native.WS_EX_TOPMOST) != 0
+                && (Native.GetLong(Target.Hwnd, Native.GWL_EXSTYLE) & Native.WS_EX_TOPMOST) == 0) prev = IntPtr.Zero;
+            // 插到 prev 后面 = 紧贴在目标窗口上面；prev 为 0 时就是 HWND_TOP。不带 NOOWNERZORDER 的话目标窗口会被一起拽上来
+            Native.SetWindowPos(overlayH, prev, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER);
+        }
+
+        long nextCheckCoverTime;   // 下次量遮挡的时间（每秒一次）
+
+        /// 每秒估算浮层被更上层窗口盖住的面积；多个窗口重叠的部分只算一次。只看循环背景阶段，开屏不暂停
+        void CheckCover()
+        {
+            if (isStatic || hidden || overlayH == IntPtr.Zero || phase != Phase.Revealed || !introGone) return;
+            Native.RECT box;
+            if (!Native.Bounds(overlayH, out box) || box.Right <= box.Left || box.Bottom <= box.Top) return;
+            var monitors = new List<Native.RECT>();
+            if (!Native.AllMonitorRects(monitors)) return;
+
+            // 从整个浮层开始，只保留各显示器内的区域；屏幕外和多屏之间的空隙都算不可见
+            using (var visible = new SD.Region(new SD.Rectangle(box.Left, box.Top, box.Right - box.Left, box.Bottom - box.Top)))
+            {
+                using (var screenArea = new SD.Region())
+                {
+                    screenArea.MakeEmpty();
+                    foreach (var screen in monitors)
+                        screenArea.Union(new SD.Rectangle(screen.Left, screen.Top, screen.Right - screen.Left, screen.Bottom - screen.Top));
+                    visible.Intersect(screenArea);
+                }
+                // 顺着叠放顺序往上走，把看得见、不透明的窗口跟浮层重叠的部分扣掉
+                var seen = new HashSet<IntPtr>();
+                IntPtr h = Native.GetWindow(overlayH, Native.GW_HWNDPREV);
+                while (h != IntPtr.Zero && seen.Add(h))
+                {
+                    if (Native.IsWindowVisible(h) && !Native.IsIconic(h) && !Native.Cloaked(h) && !Native.FullyTransparent(h))
+                    {
+                        Native.RECT r;
+                        if (Native.Bounds(h, out r))
+                        {
+                            int left = Math.Max(box.Left, r.Left), top = Math.Max(box.Top, r.Top);
+                            int right = Math.Min(box.Right, r.Right), bottom = Math.Min(box.Bottom, r.Bottom);
+                            if (right > left && bottom > top)
+                                visible.Exclude(new SD.Rectangle(left, top, right - left, bottom - top));
+                        }
+                    }
+                    h = Native.GetWindow(h, Native.GW_HWNDPREV);
+                }
+
+                // 剩下露出来的面积；不到一成 = 被盖住九成以上
+                double remaining = 0;
+                using (var transform = new SD.Drawing2D.Matrix())
+                    foreach (var r in visible.GetRegionScans(transform)) remaining += r.Width * r.Height;
+                bool covered = remaining <= (double)(box.Right - box.Left) * (box.Bottom - box.Top) * 0.1;
+                // 这里只登记「被遮挡」这个原因；停不停、什么时候接着放由 ApplyPause 统一决定（用户手动的优先）
+                SetAutoReason(AutoCovered, covered, covered ? "浮层被上层窗口盖住九成以上" : "浮层露出来了");
+                // 已暂停时可能刚切到新播放器，每秒重新确认它也停住了。只在真的停着时才补：用户手动点了「继续」时，盖着也照样放
+                if (paused)
+                    foreach (var m in new[] { intro, loopA, loopB })
+                        if (m != null) { try { m.Pause(); } catch { } }
+            }
         }
 
         /// 分层（整窗半透明）+ 不出现在任务栏 + 不抢焦点；透出后再加点击穿透。被冲掉就补回来
@@ -1864,10 +2221,18 @@ namespace AIBootAnimations
             L("点了跳过开屏");
             if (!config.LoopBackground) { Finish(true); return; }
             HideSubtitles();
-            loopA.Play(); activeLoop = loopA;
+            BitmapSource img = config.StaticBackground ? LoadStill() : null;
+            if (img != null)
+            {
+                // 静态背景：不接循环段。最后一帧垫在开屏下面，开屏淡出后露出它，0.9 秒后关掉所有播放器
+                Panel.SetZIndex(intro, 6);
+                EnterStatic(img, 0, 0.9);
+            }
+            else { loopA.Play(); activeLoop = loopA; }
             introGone = true;
             var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(0.9)) { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
             var iv = intro;
+            introClosing = true;
             fade.Completed += delegate { iv.Visibility = Visibility.Collapsed; iv.Stop(); iv.Close(); };
             intro.BeginAnimation(UIElement.OpacityProperty, fade);
             RampVolume(0, 0.9); // 开屏音效随画面一起淡出
@@ -1890,6 +2255,7 @@ namespace AIBootAnimations
             if (phase == Phase.Revealed && alphaDur < 0) SetAlpha(c.ResidualAlpha);
             if (intro != null && !introGone) { volDur = -1; intro.Volume = c.IntroVolume; }
             UpdateEffect();
+            UpdateStatic(0.5); // 托盘菜单 / 设置窗口里开关静态背景时马上切换
         }
 
         /// 循环背景阶段才挂「去背景 + 调色」着色器；开屏阶段不挂，开屏动画始终原样播放
@@ -1955,29 +2321,113 @@ namespace AIBootAnimations
         /// 正在放开屏或循环背景（不算正在淡出关掉）
         public bool Playing { get { return phase == Phase.Intro || phase == Phase.Revealed; } }
         public bool InIntro { get { return phase == Phase.Intro; } }
-        public bool CanPause { get { return phase == Phase.Revealed && introGone && !waitFrame; } }
+        public bool CanPause { get { return phase == Phase.Revealed && !isStatic; } } // 静态背景时没有在放的视频
+        public bool IsStatic { get { return isStatic; } }
+
+        // ── #7：没人用电脑时暂停循环背景，不挡显示器熄屏 ──
+        // WPF 的视频播放器（底层是 Windows Media Player）放视频时会一直告诉系统「有人在看视频」，显示器到点也不熄。
+        // 循环背景只是装饰：没人操作够久就自动暂停（画面停在当前帧），播放器不放了系统才按电源设置熄屏；一碰键盘鼠标马上接着放。
+        // 用户自己点的暂停不受影响，回来也不会被自动接着放
+        public static int IdlePauseLeadSec = 15;   // 离「关显示器时间」还剩这么多秒没人操作就暂停；熄屏时间不到 1 分钟时改为过一半就暂停
+        long nextIdleCheckMs, nextPowerReadMs;
+        int displayOffSec;
+
+        void CheckIdle(long now)
+        {
+            if (isStatic) return;
+            if (now < nextIdleCheckMs) return;
+            nextIdleCheckMs = now + 1000;
+            if (now >= nextPowerReadMs) { displayOffSec = Native.DisplayOffAfterSec(); nextPowerReadMs = now + 60000; }
+            long idle = Native.IdleMs();
+            if (idle < 0) return;   // 读不到：不知道有没有人，原因保持原样
+            long limit = displayOffSec >= 60 ? (displayOffSec - IdlePauseLeadSec) * 1000L : displayOffSec * 500L;
+            bool away = displayOffSec > 0 && idle >= limit;
+            SetAutoReason(AutoIdle, away, away ? "已 " + (idle / 1000) + " 秒没人操作（系统 " + displayOffSec + " 秒不操作关显示器），不挡熄屏"
+                                               : displayOffSec > 0 ? "有人操作了" : "关显示器改成了「从不」");
+        }
 
         // ── 暂停循环背景：画面停在当前这一帧，背景照样盖着；再点继续 ──
-        bool paused;
-        public bool Paused { get { return paused; } }
+        // 暂停有两种来历，合起来算一个结果：
+        //   用户手动暂停（userPaused）：自动逻辑永远不替他接着放；
+        //   自动暂停原因（autoWhy）：没人操作（#7）、被上层窗口遮挡（#17）、目标窗口看不见，可以同时成立；任一成立就停，全部消失才自动接着放。
+        // 用户在自动暂停期间手动点「继续」：当时成立的原因记进 autoMuted 先不管，等这个原因消失一次、再出现时才重新生效
+        // （比如先露出来再被盖住），不会再「点了继续一秒后又被停掉」。
+        // 托盘菜单只显示用户手动的暂停（Paused），自动暂停不显示
+        const int AutoIdle = 1, AutoCovered = 2, AutoHidden = 4;   // AutoHidden：目标窗口最小化、藏到托盘、切到别的桌面，浮层跟着藏起来的时候
+        bool paused;        // 播放器现在实际停着没有
+        bool userPaused;
+        public bool StartPaused;   // 切换显卡重启前用户是手动暂停：出了第一帧后恢复成手动暂停
+        int autoWhy, autoMuted;
+        public bool Paused { get { return userPaused; } }
+
+        /// 用户在托盘菜单里点「暂停 / 继续」
         public void SetPaused(bool p)
         {
-            if (!CanPause || p == paused) return;
-            if (p)
+            if (phase != Phase.Revealed || isStatic) return;
+            if (p && paused && !userPaused) L("自动暂停期间用户点了暂停：转成手动暂停，之后不会自动接着放");
+            userPaused = p;
+            if (!p) CheckCover(); // 先重新量一次遮挡：刚被盖住、每秒检查还没轮到时，也算在这次「继续」里，不会下一秒又被停掉
+            int active = autoWhy & ~autoMuted;
+            if (!p && active != 0)
+            {
+                L("用户手动继续：" + AutoWhyText(active) + "这个原因先不管，等它消失后再出现才重新自动暂停");
+                autoMuted |= active & ~AutoHidden;   // 「窗口看不见」不让手动继续压掉：看不见时在后台放也白放
+            }
+            ApplyPause(true);
+        }
+
+        /// 自动暂停原因成立 / 消失；CheckIdle、CheckCover、Follow 各自登记。读不到情况时调用方不要调，原因保持原样。
+        /// 这里只登记，停不停由 Tick 里随后的 ApplyPause 统一决定（同一轮一个原因消失、另一个出现时不会先放一下再停）
+        void SetAutoReason(int why, bool on, string log)
+        {
+            bool was = (autoWhy & why) != 0;
+            if (on) autoWhy |= why;
+            else { autoWhy &= ~why; autoMuted &= ~why; }   // 原因消失：用户对它点过的「继续」也作废，下次再出现照常暂停
+            if (on != was) L(log);
+        }
+
+        static string AutoWhyText(int why)
+        {
+            var parts = new List<string>();
+            if ((why & AutoIdle) != 0) parts.Add("没人操作");
+            if ((why & AutoCovered) != 0) parts.Add("被遮挡");
+            if ((why & AutoHidden) != 0) parts.Add("窗口看不见");
+            return string.Join("、", parts.ToArray());
+        }
+
+        /// 按「手动暂停 + 自动原因」算出该不该停，跟现在不一样才动播放器
+        void ApplyPause(bool byUser)
+        {
+            if (phase != Phase.Revealed || isStatic) return;
+            int active = autoWhy & ~autoMuted;
+            // 时机保护（窗口可见时）：
+            //   自动暂停：开屏还没走完、还没出第一帧、静态图还没交接完、正在重建 / 接缝时先不暂停，等稳了再按最新原因停；
+            //   手动暂停：还没出第一帧、静态图还没交接完时也先让播放器跑出画面再停，免得把静态图或全透明卡死。
+            // 窗口隐藏（AutoHidden）优先决定暂停，绕过开屏尾段 / 首帧 / 静态交接 / 重建等待；恢复可见后再走现有交接逻辑
+            bool autoHidden = (active & AutoHidden) != 0;
+            bool handoffPending = !hidden && (waitFrame || stillLeaving);
+            bool autoDefer = !introGone || retiring != null || swapFrom != null || handoffPending;
+            bool want = autoHidden || (userPaused && !handoffPending) || (active != 0 && !autoDefer);
+            if (want == paused) return;
+            if (want)
             {
                 if (swapFrom != null) FinishSwap();   // 正在接缝：先接完
                 if (handTo != null) { handTo.Pause(); handTo.Position = TimeSpan.Zero; handFrom = null; handTo = null; } // 正在重叠交接：新的退回待命
-                foreach (var m in new[] { intro, loopA, loopB, retiring })
+                foreach (var m in new[] { intro, loopA, loopB, retiring }) // retiring：重建时还盖在最上面的旧画面（只有手动暂停会赶上它，自动暂停等重建完）
                     if (m != null) { try { m.Pause(); } catch { } }
                 paused = true;
             }
             else
             {
                 paused = false;
-                if (activeLoop != null) activeLoop.Play();
+                if (!introGone && intro != null) intro.Play();   // 开屏尾巴被暂停在半路：接着放完
+                else if (activeLoop != null) activeLoop.Play();
                 lastMoveMs = clock.ElapsedMilliseconds; lastPos = -1; // 卡住检测从现在重新算
             }
-            L(p ? "暂停循环背景" : "继续播放循环背景");
+            bool manual = byUser || (want && userPaused);
+            L((want ? "暂停循环背景" : "继续播放循环背景")
+                + (manual ? "（手动）" : want ? "（自动：" + AutoWhyText(active) + "）" : "（自动）"));
+            if (want) UpdateStatic(0.5); // 开着静态背景、开屏尾巴还没放完就暂停：等不到放完，直接定格到最后一帧
         }
 
         /// 测试用：把目标应用窗口那块屏幕截下来
@@ -2065,9 +2515,10 @@ namespace AIBootAnimations
         public readonly FrameworkElement View;
         readonly Dictionary<Profile, CheckBox> appBoxes = new Dictionary<Profile, CheckBox>();
         readonly Dictionary<Profile, Button> previewButtons = new Dictionary<Profile, Button>();
-        CheckBox introBox, loopBox;
+        CheckBox introBox, loopBox, staticBox;
         Slider alphaSlider, volSlider;
         TextBox alphaBox, volBox;
+        readonly List<Button> gpuButtons = new List<Button>();
         RadioButton modeLight, modeOff, closeTray, closeExit;
         System.Windows.Controls.Primitives.Popup morePopup;   // 右下角「设定」点开的小菜单
         Button moreButton;
@@ -2157,6 +2608,8 @@ namespace AIBootAnimations
             loopBox = Find<CheckBox>("LoopBox");
             introBox.Click += delegate { if (!loading) app.Change(delegate (Settings s) { s.PlayIntro = introBox.IsChecked == true; }, this); };
             loopBox.Click += delegate { if (!loading) app.Change(delegate (Settings s) { s.LoopBackground = loopBox.IsChecked == true; }, this); };
+            staticBox = Find<CheckBox>("StaticBox");
+            staticBox.Click += delegate { if (!loading) app.Change(delegate (Settings s) { s.StaticBackground = staticBox.IsChecked == true; }, this); };
 
             alphaSlider = Find<Slider>("AlphaSlider"); alphaBox = Find<TextBox>("AlphaBox");
             volSlider = Find<Slider>("VolSlider"); volBox = Find<TextBox>("VolBox");
@@ -2193,6 +2646,23 @@ namespace AIBootAnimations
                 morePopup.IsOpen = !morePopup.IsOpen;
             };
             Find<Button>("StopAllButton").Click += delegate { morePopup.IsOpen = false; app.StopAll(); };
+            // 双显卡电脑：「设定」菜单里多一组渲染显卡三选一（当前那项前面打勾），换完会自动重启小程序
+            if (GpuPref.HasChoice())
+            {
+                var gp = Find<StackPanel>("GpuPanel");
+                gp.Visibility = Visibility.Visible;
+                gp.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromRgb(0xEE, 0xF0, 0xF3)), Margin = new Thickness(8, 4, 8, 4) });
+                gp.Children.Add(new TextBlock { Text = "渲染显卡（换完自动重启）", FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0x6B, 0x72, 0x80)), Margin = new Thickness(12, 4, 12, 2) });
+                var itemStyle = (Style)View.FindResource("MenuItem");
+                for (int i = 0; i < GpuPref.Names.Length; i++)
+                {
+                    int pref = i;
+                    var b = new Button { Style = itemStyle };
+                    b.Click += delegate { morePopup.IsOpen = false; app.SetGpu(pref); };
+                    gp.Children.Add(b); gpuButtons.Add(b);
+                }
+                morePopup.Opened += delegate { RefreshGpu(); };
+            }
             Find<Button>("FolderButton").Click += delegate { morePopup.IsOpen = false; app.OpenConfigFolder(); };
             Find<Button>("UninstallButton").Click += delegate { morePopup.IsOpen = false; app.Uninstall(); };
         }
@@ -2268,6 +2738,13 @@ namespace AIBootAnimations
             box.Text = ((int)Math.Round(v * 100)).ToString(CultureInfo.InvariantCulture);
         }
 
+        void RefreshGpu()
+        {
+            if (gpuButtons.Count == 0) return;
+            int cur = GpuPref.Current();
+            for (int i = 0; i < gpuButtons.Count; i++) gpuButtons[i].Content = (i == cur ? "✓  " : "     ") + GpuPref.Names[i];
+        }
+
         public void Refresh()
         {
             loading = true;
@@ -2280,6 +2757,8 @@ namespace AIBootAnimations
             }
             introBox.IsChecked = s.PlayIntro;
             loopBox.IsChecked = s.LoopBackground;
+            staticBox.IsChecked = s.StaticBackground;
+            RefreshGpu();
             SetPercent(alphaSlider, alphaBox, s.ResidualAlpha);
             SetPercent(volSlider, volBox, s.IntroVolume);
             modeLight.IsChecked = s.ContrastMode == "light";
@@ -2395,6 +2874,17 @@ namespace AIBootAnimations
                     if (t0.Valid) p.SeenPids.Add(t0.Pid);
                     if (p.SeenPids.Count > 0) Log.W(p.AppName + " 已经在运行，不补播");
                 }
+                // 切换显卡重启前正在放的：接着放循环背景（手动暂停的出了第一帧后恢复成暂停）
+                var resumeKeys = (Arg("--resume-loop") ?? "").Split(',');
+                var pausedKeys = (Arg("--paused") ?? "").Split(',');
+                foreach (var p in Profiles)
+                {
+                    if (Array.IndexOf(resumeKeys, p.Key) < 0 || !Settings.Of(p).Enabled) continue;
+                    var t0 = Finder.Find(p);
+                    if (!t0.Valid) continue;
+                    Start(p, t0, false);
+                    if (p.Current != null && Array.IndexOf(pausedKeys, p.Key) >= 0) p.Current.StartPaused = true;
+                }
                 watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
                 watch.Tick += delegate { Watch(); };
                 watch.Start();
@@ -2474,13 +2964,14 @@ namespace AIBootAnimations
         /// 改设置：存盘、马上作用到正在播放的动画、刷新设置窗口（from 是发起修改的那个，不用刷它自己）
         public void Change(Action<Settings> change, object from)
         {
-            bool pi = Settings.PlayIntro, lb = Settings.LoopBackground;
+            bool pi = Settings.PlayIntro, lb = Settings.LoopBackground, sbg = Settings.StaticBackground;
             double ra = Settings.ResidualAlpha, iv = Settings.IntroVolume;
             change(Settings);
             foreach (var a in Settings.Apps.Values)
             {
                 if (Settings.PlayIntro != pi) a.PlayIntro = null;
                 if (Settings.LoopBackground != lb) a.LoopBackground = null;
+                if (Settings.StaticBackground != sbg) a.StaticBackground = null;
                 if (Settings.ResidualAlpha != ra) a.ResidualAlpha = null;
                 if (Settings.IntroVolume != iv) a.IntroVolume = null;
             }
@@ -2549,6 +3040,35 @@ namespace AIBootAnimations
             Quit();
         }
 
+        /// 换渲染显卡：显卡是程序启动时定下的，所以写好设置后重启小程序。正在放的循环背景重启后接着放（手动暂停的仍是暂停）
+        public void SetGpu(int pref)
+        {
+            if (pref == GpuPref.Current()) return;
+            var r = MessageBox.Show("改成「" + GpuPref.Name(pref) + "」需要重启这个小程序（一两秒），正在放的循环背景会接着放。\n\n"
+                + "哪个更省电、更流畅因电脑而异：换完可以在任务管理器里看看 CPU 占用，不合适再换回来。",
+                "切换渲染显卡", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+            if (r != MessageBoxResult.OK) { if (win != null) win.Refresh(); return; }
+            if (!GpuPref.Set(pref)) { MessageBox.Show("没改成，详情见日志。", "切换渲染显卡"); return; }
+            var resume = new List<string>(); var pausedKeys = new List<string>();
+            foreach (var p in Profiles)
+                if (p.Current != null && p.Current.Playing)
+                {
+                    resume.Add(p.Key);
+                    if (p.Current.Paused) pausedKeys.Add(p.Key);
+                }
+            string a = "--restart-after " + Process.GetCurrentProcess().Id
+                + (resume.Count > 0 ? " --resume-loop " + string.Join(",", resume) : "")
+                + (pausedKeys.Count > 0 ? " --paused " + string.Join(",", pausedKeys) : "")
+                + (win != null && win.IsVisible ? " --settings" : "");
+            try
+            {
+                Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName, a) { UseShellExecute = false });
+            }
+            catch (Exception ex) { Log.W("重启失败：" + ex.Message); MessageBox.Show("设置已保存，下次启动生效。", "切换渲染显卡"); return; }
+            Log.W("为切换渲染显卡重启 " + a);
+            Quit();
+        }
+
         public void Quit()
         {
             if (exiting) return;
@@ -2588,6 +3108,17 @@ namespace AIBootAnimations
             if (shown.Count == 0) shown = Profiles;
             foreach (var p in shown) trayMenu.Items.Add(AppMenu(p));
             trayMenu.Items.Add(new WF.ToolStripSeparator());
+            if (GpuPref.HasChoice())
+            {
+                var gpu = new WF.ToolStripMenuItem("渲染显卡");
+                int cur = GpuPref.Current();
+                for (int i = 0; i < GpuPref.Names.Length; i++)
+                {
+                    int pref = i;
+                    gpu.DropDownItems.Add(new WF.ToolStripMenuItem(GpuPref.Names[i], null, delegate { SetGpu(pref); }) { Checked = i == cur });
+                }
+                trayMenu.Items.Add(gpu);
+            }
             trayMenu.Items.Add("启动设置…", null, delegate { OpenSettings(); });
             trayMenu.Items.Add("打开设置文件夹…", null, delegate { OpenConfigFolder(); });
             trayMenu.Items.Add("卸载开机动画…", null, delegate { Uninstall(); });
@@ -2655,7 +3186,9 @@ namespace AIBootAnimations
             intro.Click += delegate { bool v = !intro.Checked; ChangeApp(p, delegate (AppSettings x) { x.PlayIntro = v; if (v) x.Enabled = true; }); };
             var loop = new WF.ToolStripMenuItem("保留循环背景") { Checked = a.Enabled && cfg.LoopBackground };
             loop.Click += delegate { bool v = !loop.Checked; ChangeApp(p, delegate (AppSettings x) { x.LoopBackground = v; if (v) x.Enabled = true; }); };
-            d.Add(intro); d.Add(loop);
+            var stat = new WF.ToolStripMenuItem("背景停在开屏最后一帧") { Checked = cfg.StaticBackground };
+            stat.Click += delegate { bool v = !stat.Checked; ChangeApp(p, delegate (AppSettings x) { x.StaticBackground = v; }); };
+            d.Add(intro); d.Add(loop); d.Add(stat);
             d.Add(new WF.ToolStripSeparator());
             var alphaLabel = new WF.ToolStripLabel();
             var alphaBar = MakeBar(80, (int)Math.Round(cfg.ResidualAlpha * 100));
@@ -2942,6 +3475,14 @@ namespace AIBootAnimations
                 || Array.IndexOf(args, "--render-traymenu") >= 0 || Array.IndexOf(args, "--bench") >= 0;
             Mutex mutex = null;
             EventWaitHandle showEvent = null;
+            int ri = Array.IndexOf(args, "--restart-after");
+            if (ri >= 0 && ri + 1 < args.Length)
+            {
+                // 切换渲染显卡后的重启：等旧的那个完全退出（单实例锁放掉）再往下走
+                int oldPid;
+                if (int.TryParse(args[ri + 1], out oldPid))
+                    try { using (var old = Process.GetProcessById(oldPid)) old.WaitForExit(8000); } catch { }
+            }
             if (!test)
             {
                 bool created;

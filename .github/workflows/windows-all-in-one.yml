@@ -27,6 +27,10 @@ jobs:
             $s = $map[$k]; $d = "windows-all-in-one\assets\$k"
             New-Item -ItemType Directory -Force $d | Out-Null
             ffmpeg -v error -y -i "$s\assets\intro.mp4" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -c:a copy "$d\intro.mp4"
+            # static background still: last frame of intro (same as release.sh of the single versions)
+            $vd = [double]::Parse((ffprobe -v error -select_streams v:0 -show_entries stream=duration -of csv=p=0 "$d\intro.mp4"), [Globalization.CultureInfo]::InvariantCulture)
+            ffmpeg -v error -y -ss ([Math]::Max(0, $vd - 1)).ToString([Globalization.CultureInfo]::InvariantCulture) -i "$d\intro.mp4" -map 0:v:0 -update 1 "$d\intro-last.png"
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$d\intro-last.png") -or (Get-Item "$d\intro-last.png").Length -eq 0) { throw "intro-last.png missing: $k" }
             ffmpeg -v error -y -i "$s\assets\loop.mp4" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an "$d\loop.mp4"
             ffmpeg -v error -y -stream_loop 1 -i "$s\assets\loop.mp4" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -an "$d\loop-x2.mp4"
           }
@@ -68,3 +72,62 @@ jobs:
           Stop-Process $p -Force
           $log = "$env:LOCALAPPDATA\AIBootAnimations\log.txt"
           if (Test-Path $log) { Get-Content $log -Tail 40 }
+      - name: 只开循环背景（浮层是分层窗口、点击穿透到下面的窗口）
+        run: |
+          Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
+          $log = "$env:LOCALAPPDATA\AIBootAnimations\log.txt"
+          $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
+          $exe = "$pwd\windows-all-in-one\AIBootAnimations.exe"
+          $np = Start-Process notepad -WindowStyle Maximized -PassThru
+          Start-Sleep 3
+          $app = Start-Process $exe -PassThru -ArgumentList "--target-title Notepad --profile gpt --play loop --exit-after 14 --shot-at 2,6,12 --shot-dir `"$pwd\out\loop`""
+          $app | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue; $app | Stop-Process -Force -ErrorAction SilentlyContinue
+          Stop-Process $np -Force
+          $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
+          $new | ForEach-Object { Write-Host $_ }
+          $hits = @($new | Where-Object { $_.Contains(' hit=') })
+          if ($hits.Count -eq 0) { throw "no snapshot hit-test lines" }
+          if ($hits | Where-Object { -not $_.Contains('hit=target') }) { throw "click does not pass through to the target window" }
+      - name: 静态背景（直接开背景、开屏放完、跳过开屏三种都要停在最后一帧并关掉播放器）
+        run: |
+          Get-Process AIBootAnimations -ErrorAction SilentlyContinue | Stop-Process -Force
+          $cfg = "$env:APPDATA\AIBootAnimations\settings.json"
+          $saved = if (Test-Path $cfg) { Get-Content $cfg -Raw -Encoding UTF8 } else { $null }
+          Set-Content $cfg '{ "staticBackground" : true, "loopBackground" : true, "playIntro" : true }' -Encoding ASCII
+          $log = "$env:LOCALAPPDATA\AIBootAnimations\log.txt"
+          $exe = "$pwd\windows-all-in-one\AIBootAnimations.exe"
+          # log text built from code points (this runner reads run scripts as non-UTF-8)
+          $stopped = [string]::Concat([char[]](0x64AD,0x653E,0x5668,0x5DF2,0x5168,0x90E8,0x5173,0x6389))
+          $missing = [string]::Concat([char[]](0x9759,0x6001,0x80CC,0x666F,0x7528,0x4E0D,0x4E86))
+          $cases = @(
+            @{ name = 'loop';  args = '--play loop --exit-after 8 --shot-at 3,7' },
+            @{ name = 'intro'; args = '--play intro --exit-after 26 --shot-at 20,25' },
+            @{ name = 'skip';  args = '--play intro --test-skip 3 --exit-after 9 --shot-at 5,8' }
+          )
+          try {
+            foreach ($c in $cases) {
+              $before = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
+              $np = Start-Process notepad -WindowStyle Maximized -PassThru
+              Start-Sleep 3
+              $app = Start-Process $exe -PassThru -ArgumentList "--target-title Notepad --profile gpt $($c.args) --shot-dir `"$pwd\out\static-$($c.name)`""
+              $app | Wait-Process -Timeout 90 -ErrorAction SilentlyContinue; $app | Stop-Process -Force -ErrorAction SilentlyContinue
+              Stop-Process $np -Force
+              $new = @(@(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue) | Select-Object -Skip $before)
+              $new | ForEach-Object { Write-Host $_ }
+              if ($new | Where-Object { $_.Contains($missing) }) { throw "static ($($c.name)): intro-last.png not used" }
+              if (-not ($new | Where-Object { $_.Contains($stopped) })) { throw "static ($($c.name)): players were not closed" }
+            }
+          } finally {
+            if ($saved -ne $null) { Set-Content $cfg $saved -Encoding UTF8 } else { Remove-Item $cfg -ErrorAction SilentlyContinue }
+          }
+      - name: 上传截图和日志
+        if: always()
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item "$env:LOCALAPPDATA\AIBootAnimations\log.txt" out\ -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-all-in-one-out
+          path: out
+          if-no-files-found: ignore

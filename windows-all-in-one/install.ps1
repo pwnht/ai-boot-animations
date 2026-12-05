@@ -39,6 +39,9 @@ foreach ($k in $releases.Keys) {
     Expand-Archive -Path "$tmp\pkg.zip" -DestinationPath "$tmp\x" -Force
     $assets = Get-ChildItem "$tmp\x" -Recurse -Directory -Filter assets | Select-Object -First 1
     foreach ($f in $media) { Copy-Item (Join-Path $assets.FullName $f) $dst -Force }
+    # 开屏最后一帧（「背景停在开屏最后一帧」用）：新版原版包才带，有就一起取；没有时这个开关会自动退回放循环
+    $still = Join-Path $assets.FullName 'intro-last.png'
+    if (Test-Path $still) { Copy-Item $still $dst -Force }
   } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 foreach ($k in $releases.Keys) {

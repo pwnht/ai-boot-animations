@@ -368,6 +368,7 @@
         <StackPanel>
           <CheckBox x:Name="IntroBox" Content="播放开屏动画"/>
           <CheckBox x:Name="LoopBox" Margin="0,12,0,0" Content="保留循环背景"/>
+          <CheckBox x:Name="StaticBox" Margin="0,12,0,0" Content="背景停在开屏最后一帧（不放循环视频，省电）"/>
         </StackPanel>
       </Border>
       <Border Style="{StaticResource Card}" Margin="0">
@@ -442,9 +443,11 @@
               </Border.Effect>
             </Border>
             <Border Background="White" CornerRadius="10" BorderBrush="#E3E6EB" BorderThickness="1" Padding="6">
-              <StackPanel MinWidth="168">
+              <StackPanel x:Name="MoreList" MinWidth="168">
                 <Button x:Name="StopAllButton" Style="{StaticResource MenuItem}" Content="收起正在播放的动画"/>
                 <Button x:Name="FolderButton" Style="{StaticResource MenuItem}" Content="打开设置文件夹"/>
+                <!-- 双显卡电脑才有：渲染显卡三选一（程序里按需插在这里） -->
+                <StackPanel x:Name="GpuPanel" Visibility="Collapsed"/>
                 <Border Height="1" Background="#EEF0F3" Margin="8,4"/>
                 <Button x:Name="UninstallButton" Style="{StaticResource MenuItemDanger}" Content="卸载…"/>
               </StackPanel>
