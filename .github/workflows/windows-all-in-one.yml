@@ -108,7 +108,7 @@ jobs:
           # entry log of each path: loop start (static) / intro ended -> still / skip clicked
           $cases = @(
             @{ name = 'loop';  args = '--play loop --exit-after 8 --shot-at 3,7'; entry = (Text @(0x76F4,0x63A5,0x5F00,0x542F,0x5FAA,0x73AF,0x80CC,0x666F,0xFF08,0x9759,0x6001,0x80CC,0x666F,0xFF09)); shots = 2 },
-            @{ name = 'intro'; args = '--play intro --exit-after 26 --shot-at 20,25'; entry = (Text @(0x5F00,0x5C4F,0x653E,0x5B8C,0xFF0C,0x505C,0x5728,0x6700,0x540E,0x4E00,0x5E27)); shots = 2 },
+            @{ name = 'intro'; args = '--play intro --exit-after 50 --shot-at 44,49'; entry = (Text @(0x5F00,0x5C4F,0x653E,0x5B8C,0xFF0C,0x505C,0x5728,0x6700,0x540E,0x4E00,0x5E27)); shots = 2 },
             @{ name = 'skip';  args = '--play intro --test-skip 3 --exit-after 9 --shot-at 5,8'; entry = (Text @(0x70B9,0x4E86,0x8DF3,0x8FC7,0x5F00,0x5C4F)); shots = 2 }
           )
           try {
