@@ -1,0 +1,7 @@
+Source: Douyin (抖音)
+URL: https://www.douyin.com/video/7713115793609742202
+Original Link: https://www.douyin.com/jingxuan/search/ai-boot-animations%20codex?aid=3fa0d4d6-6ca1-4add-be40-8c17a08a7042&modal_id=7713115793609742202&type=general
+Video Author: 薄荷有电
+Music Title: 像缎子一样光滑-Smooth as satin
+Music Author: P&P Music
+Processing: Full clean studio track (0.0s-20.6s with 1.6s smooth fade-out), loudness-matched to DeepSeek/Claude/Gemini at BGM_VOLUME=85% with transparent peak limiting.

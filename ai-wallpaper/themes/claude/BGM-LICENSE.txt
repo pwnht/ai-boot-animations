@@ -1,0 +1,5 @@
+Source: Douyin (抖音)
+URL: https://www.douyin.com/video/7709453807566833834
+Original Link: https://www.douyin.com/jingxuan/search/ai-boot-animations%E9%85%8D%E4%B9%90?aid=d6bed1c6-f60d-4e16-a7f7-fa190aab9610&modal_id=7709453807566833834&type=general
+Author: Celeste_云中纤
+Processing: Isolated clean BGM stem via frequency-domain phase-locked voice cancellation against claude/intro.mp4 and aligned to exact video timing (no double-voice echo; plays with sidechain ducking underneath intro.mp4 voice/SFX).

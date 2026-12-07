@@ -1,0 +1,10 @@
+Source: Douyin (抖音)
+URL: https://www.douyin.com/video/7700955539710299435
+Original Link: https://www.douyin.com/jingxuan/search/ai-boot-animations%E9%85%8D%E4%B9%90%20%E6%98%AF%E4%BB%80%E4%B9%88?aid=a3f7918b-66f2-4a6d-a23d-a26c0139451c&modal_id=7700955539710299435&type=general
+Author: 是小梓呀
+Title: DSH大肥鱼启动动画MP4 插件：dsh-boot-animation #dsh #大肥鱼 #deepseek
+Assets:
+- intro.mp4: 2560x1440@60fps HEVC + embedded 192 kbps AAC stereo music (from the same Douyin video's 192 kbps audio track, A/V aligned)
+- loop.mp4: 2560x1440@30fps HEVC seamless loop built from the closing portrait shot (20.70s-23.35s)
+- frame-2560x1440.png / frame.png: closing portrait frame at 22.0s
+Note: BGM is embedded directly in intro.mp4 (no separate bgm.mp3 overlay to avoid double-music clash).

@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+# AI Wallpaper CLI for Raspberry Pi 5 (i3 + X11): manages 4 themes from ai-boot-animations.
+set -euo pipefail
+
+AIWP_SHARE_DIR="${AIWP_SHARE_DIR:-$HOME/.local/share/ai-wallpaper}"
+LIB_DIR="$AIWP_SHARE_DIR/lib"
+
+# shellcheck source=/dev/null
+. "$LIB_DIR/config.sh"
+# shellcheck source=/dev/null
+. "$LIB_DIR/wallpaper.sh"
+
+usage() {
+    cat <<'EOF'
+用法: ai-wallpaper <命令> [参数]
+
+命令:
+  set <theme>          同时切换桌面壁纸与锁屏主题 (支持 antigravity/gemini, claude, codex/gpt, deepseek)
+  wallpaper <theme>    仅切换桌面壁纸主题
+  lock-theme <theme>   仅切换锁屏主题
+  lock-mode <mode>     切换锁屏模式: video (动态循环视频) | static (静态 i3lock)
+  kitty-bg <on|off>    开关 kitty 终端同步背景图
+  kitty-tint <0.0-1.0> 调节 kitty 终端背景压暗浓度 (越大文字越清晰, 默认 0.78)
+  unlock-intro <on|off> 开关解锁后自动播放开屏动画与音乐
+  intro-volume <0-100> 调节解锁开屏动画总音量 (默认 80)
+  bgm <on|off>         开关背景音乐混音 (默认开启, 人声响起时自动轻压 BGM)
+  bgm-volume <0-100>   调节背景音乐占比音量 (默认 45)
+  set-bgm <theme|all> <音频文件>  替换指定主题(或全部主题)的背景音乐
+  intro [theme]        立即全屏试播开屏动画与音乐 (按 Esc/空格/点击跳过)
+  next                 轮换到下一套主题 (同步切换壁纸与锁屏)
+  apply                重新应用当前桌面壁纸 (登录/分辨率变化时调用)
+  lock                 立即锁屏
+  menu                 打开 rofi 图形切换菜单
+  list                 列出所有已部署主题
+  status               查看当前壁纸、锁屏与模式状态
+EOF
+}
+
+cmd="${1:-status}"
+shift || true
+
+case "$cmd" in
+    set)
+        [ $# -ge 1 ] || { echo "缺少主题名" >&2; usage >&2; exit 2; }
+        resolved="$(aiwp_resolve_theme "$1")" || { echo "未知主题: $1" >&2; exit 2; }
+        aiwp_load_state
+        WALLPAPER_THEME="$resolved"
+        LOCK_THEME="$resolved"
+        aiwp_save_state
+        aiwp_apply_wallpaper
+        aiwp_load_theme_meta "$resolved"
+        aiwp_notify "已切换壁纸与锁屏: $THEME_LABEL ($THEME_DESC)"
+        echo "已切换壁纸与锁屏: $THEME_ID ($THEME_LABEL · $THEME_DESC)"
+        ;;
+    wallpaper)
+        [ $# -ge 1 ] || { echo "缺少主题名" >&2; usage >&2; exit 2; }
+        resolved="$(aiwp_resolve_theme "$1")" || { echo "未知主题: $1" >&2; exit 2; }
+        aiwp_load_state
+        WALLPAPER_THEME="$resolved"
+        aiwp_save_state
+        aiwp_apply_wallpaper
+        aiwp_load_theme_meta "$resolved"
+        aiwp_notify "已切换桌面壁纸: $THEME_LABEL ($THEME_DESC)"
+        echo "已切换桌面壁纸: $THEME_ID ($THEME_LABEL · $THEME_DESC)"
+        ;;
+    lock-theme)
+        [ $# -ge 1 ] || { echo "缺少主题名" >&2; usage >&2; exit 2; }
+        resolved="$(aiwp_resolve_theme "$1")" || { echo "未知主题: $1" >&2; exit 2; }
+        aiwp_load_state
+        LOCK_THEME="$resolved"
+        aiwp_save_state
+        aiwp_sync_links
+        aiwp_load_theme_meta "$resolved"
+        aiwp_notify "已切换锁屏主题: $THEME_LABEL ($THEME_DESC)"
+        echo "已切换锁屏主题: $THEME_ID ($THEME_LABEL · $THEME_DESC)"
+        ;;
+    lock-mode)
+        [ $# -ge 1 ] || { echo "请指定 video 或 static" >&2; exit 2; }
+        case "$1" in
+            video|static) ;;
+            *) echo "无效模式: $1 (可选 video | static)" >&2; exit 2 ;;
+        esac
+        aiwp_load_state
+        LOCK_MODE="$1"
+        aiwp_save_state
+        aiwp_notify "锁屏模式已切换为: $LOCK_MODE"
+        echo "锁屏模式已切换为: $LOCK_MODE"
+        ;;
+    kitty-bg)
+        [ $# -ge 1 ] || { echo "请指定 on 或 off" >&2; exit 2; }
+        aiwp_load_state
+        case "$1" in
+            on|1|true) KITTY_BG_ENABLED="1" ;;
+            off|0|false) KITTY_BG_ENABLED="0" ;;
+            *) echo "无效参数: $1 (可选 on | off)" >&2; exit 2 ;;
+        esac
+        aiwp_save_state
+        aiwp_sync_kitty
+        aiwp_notify "kitty 终端背景同步: $1"
+        echo "kitty 终端背景同步: $1"
+        ;;
+    kitty-tint)
+        [ $# -ge 1 ] || { echo "请指定 0.0 到 1.0 之间的数值 (默认 0.78)" >&2; exit 2; }
+        if ! awk -v v="$1" 'BEGIN { exit !(v ~ /^([0-9]+(\.[0-9]+)?|\.[0-9]+)$/ && v+0 >= 0 && v+0 <= 1) }'; then
+            echo "无效浓度值: $1 (范围 0.0 ~ 1.0)" >&2
+            exit 2
+        fi
+        aiwp_load_state
+        KITTY_BG_TINT="$1"
+        aiwp_save_state
+        aiwp_sync_kitty
+        aiwp_notify "kitty 背景压暗浓度: $KITTY_BG_TINT"
+        echo "kitty 背景压暗浓度: $KITTY_BG_TINT"
+        ;;
+    unlock-intro)
+        [ $# -ge 1 ] || { echo "请指定 on 或 off" >&2; exit 2; }
+        aiwp_load_state
+        case "$1" in
+            on|1|true) UNLOCK_INTRO="1" ;;
+            off|0|false) UNLOCK_INTRO="0" ;;
+            *) echo "无效参数: $1 (可选 on | off)" >&2; exit 2 ;;
+        esac
+        aiwp_save_state
+        aiwp_notify "解锁后播放动画与音乐: $1"
+        echo "解锁后播放动画与音乐: $1"
+        ;;
+    intro-volume)
+        [ $# -ge 1 ] || { echo "请指定 0 到 100 之间的音量" >&2; exit 2; }
+        case "$1" in
+            ''|*[!0-9]*) echo "无效音量: $1 (范围 0 ~ 100)" >&2; exit 2 ;;
+        esac
+        if [ "$1" -gt 100 ]; then
+            echo "无效音量: $1 (范围 0 ~ 100)" >&2; exit 2
+        fi
+        aiwp_load_state
+        INTRO_VOLUME="$1"
+        aiwp_save_state
+        aiwp_notify "解锁开屏动画音量: ${INTRO_VOLUME}%"
+        echo "解锁开屏动画音量: ${INTRO_VOLUME}%"
+        ;;
+    bgm)
+        [ $# -ge 1 ] || { echo "请指定 on 或 off" >&2; exit 2; }
+        aiwp_load_state
+        case "$1" in
+            on|1|true) BGM_ENABLED="1" ;;
+            off|0|false) BGM_ENABLED="0" ;;
+            *) echo "无效参数: $1 (可选 on | off)" >&2; exit 2 ;;
+        esac
+        aiwp_save_state
+        aiwp_notify "开屏背景音乐: $1"
+        echo "开屏背景音乐: $1"
+        ;;
+    bgm-volume)
+        [ $# -ge 1 ] || { echo "请指定 0 到 100 之间的音量" >&2; exit 2; }
+        case "$1" in
+            ''|*[!0-9]*) echo "无效音量: $1 (范围 0 ~ 100)" >&2; exit 2 ;;
+        esac
+        [ "$1" -le 100 ] || { echo "无效音量: $1 (范围 0 ~ 100)" >&2; exit 2; }
+        aiwp_load_state
+        BGM_VOLUME="$1"
+        aiwp_save_state
+        aiwp_notify "背景音乐音量: ${BGM_VOLUME}%"
+        echo "背景音乐音量: ${BGM_VOLUME}%"
+        ;;
+    set-bgm)
+        [ $# -ge 2 ] || { echo "用法: ai-wallpaper set-bgm <theme|all> <音频文件>" >&2; exit 2; }
+        src_audio="$2"
+        [ -f "$src_audio" ] || { echo "音频文件不存在: $src_audio" >&2; exit 2; }
+        ext="${src_audio##*.}"
+        ext="$(printf '%s' "$ext" | tr '[:upper:]' '[:lower:]')"
+        case "$ext" in
+            mp3|flac|ogg|wav|m4a) ;;
+            *) echo "支持格式: mp3/flac/ogg/wav/m4a" >&2; exit 2 ;;
+        esac
+        if [ "$1" = "all" ]; then
+            while IFS= read -r tid; do
+                rm -f "$AIWP_THEMES_DIR/$tid"/bgm.*
+                cp -f "$src_audio" "$AIWP_THEMES_DIR/$tid/bgm.$ext"
+            done < <(aiwp_list_theme_ids)
+            echo "已为全部主题更新背景音乐: $src_audio"
+        else
+            resolved="$(aiwp_resolve_theme "$1")" || { echo "未知主题: $1" >&2; exit 2; }
+            rm -f "$AIWP_THEMES_DIR/$resolved"/bgm.*
+            cp -f "$src_audio" "$AIWP_THEMES_DIR/$resolved/bgm.$ext"
+            echo "已为主题 $resolved 更新背景音乐: $src_audio"
+        fi
+        ;;
+    intro)
+        exec "$LIB_DIR/intro.sh" "${1:-}"
+        ;;
+    next)
+        aiwp_load_state
+        mapfile -t ids < <(aiwp_list_theme_ids)
+        next_id="${ids[0]}"
+        for i in "${!ids[@]}"; do
+            if [ "${ids[$i]}" = "$WALLPAPER_THEME" ]; then
+                next_idx=$(( (i + 1) % ${#ids[@]} ))
+                next_id="${ids[$next_idx]}"
+                break
+            fi
+        done
+        WALLPAPER_THEME="$next_id"
+        LOCK_THEME="$next_id"
+        aiwp_save_state
+        aiwp_apply_wallpaper
+        aiwp_load_theme_meta "$next_id"
+        aiwp_notify "已切换主题: $THEME_LABEL ($THEME_DESC)"
+        echo "已切换主题: $THEME_ID ($THEME_LABEL · $THEME_DESC)"
+        ;;
+    apply)
+        aiwp_apply_wallpaper
+        ;;
+    lock)
+        exec "$LIB_DIR/lock.sh"
+        ;;
+    menu)
+        exec "$LIB_DIR/menu.sh"
+        ;;
+    list)
+        aiwp_load_state
+        while IFS= read -r id; do
+            aiwp_load_theme_meta "$id"
+            marks=""
+            [ "$id" = "$WALLPAPER_THEME" ] && marks+=" [壁纸]"
+            [ "$id" = "$LOCK_THEME" ] && marks+=" [锁屏]"
+            printf '%-12s %-22s %s%s\n' "$THEME_ID" "$THEME_LABEL" "$THEME_DESC" "$marks"
+        done < <(aiwp_list_theme_ids)
+        ;;
+    status)
+        aiwp_load_state
+        aiwp_load_theme_meta "$WALLPAPER_THEME"
+        wp_info="$THEME_ID ($THEME_LABEL · $THEME_DESC)"
+        aiwp_load_theme_meta "$LOCK_THEME"
+        lock_info="$THEME_ID ($THEME_LABEL · $THEME_DESC)"
+        echo "桌面壁纸: $wp_info"
+        echo "锁屏主题: $lock_info"
+        echo "锁屏模式: $LOCK_MODE"
+        echo "终端背景: $([ "$KITTY_BG_ENABLED" = "1" ] && echo "已开启 (layout=$KITTY_BG_LAYOUT, tint=$KITTY_BG_TINT)" || echo "已关闭")"
+        echo "解锁动画: $([ "$UNLOCK_INTRO" = "1" ] && echo "已开启 (总音量=${INTRO_VOLUME}%, BGM=$([ "$BGM_ENABLED" = "1" ] && echo "开启/${BGM_VOLUME}%" || echo "关闭"))" || echo "已关闭")"
+        echo "配置文件: $AIWP_STATE_FILE"
+        ;;
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        echo "未知命令: $cmd" >&2
+        usage >&2
+        exit 2
+        ;;
+esac

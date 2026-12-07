@@ -23,6 +23,31 @@
 | **Mac 四合一** | 所有动画菜单栏合并为一个 ✨ 进行管理，装的时候会搬走原版的设置，再问要不要卸掉原版 | [mac-all-in-one/](mac-all-in-one/) |
 | **Windows 四合一** | 一个托盘图标同时管 Claude、ChatGPT、Antigravity、DeepSeek Harness 四段动画，装的时候会搬走原版的设置，再问要不要卸掉原版；一行安装见下方[安装](#install-windows) | [windows-all-in-one/](windows-all-in-one/) |
 | **AI Wallpaper**（仅 Mac） | 把四段开机动画的循环段放成动态桌面壁纸，另带系统屏保插件，桌面和屏保可分开选；一行安装见下方[安装](#install-mac) | [wallpaper/](wallpaper/) |
+| **AI Wallpaper 跨平台扩展**（Windows 11 & Linux，本 Fork 新增） | 零闪现开机/解锁配乐开屏动画（无 NVIDIA 显卡浮窗）+ Lively 动态桌面壁纸 + 锁屏同步 + 4 套抖音配乐 + DeepSeek DSH 2K 动画，含 4 套效果演示视频与一键安装脚本 | [ai-wallpaper/](ai-wallpaper/) |
+
+## Fork 扩展预览：Windows 11 & Linux 系统壁纸 + 开机/解锁配乐动画
+
+本仓库 Fork 自 [wynneceles/ai-boot-animations](https://github.com/wynneceles/ai-boot-animations)，原样保留上游全部代码、提交历史与四套原始动画（详见各目录 `LICENSE.md`），并在 [ai-wallpaper/](ai-wallpaper/) 中补充了 **Windows 11 + Linux（X11 / i3 / 树莓派）** 系统级动态壁纸、锁屏与零闪现开机/解锁配乐动画。
+
+先看 4 套完整效果演示视频（**Windows 11 锁屏 → PIN 解锁 → 零闪现开屏动画与配乐 → 动态桌面任务栏无缝衔接**，网页可直接点播放；完整说明与一键安装见 [ai-wallpaper/README.md](ai-wallpaper/README.md)）：
+
+### Gemini (`antigravity`) — 双剑少女 + 电子合成器配乐
+
+https://github.com/user-attachments/assets/c5c3b4d1-6d19-4baf-be6c-a180868e33fa
+
+### Claude (`claude`) — 月下持剑少女 + 抖音原版配乐
+
+https://github.com/user-attachments/assets/edc985b6-c80f-4df1-a0b7-811806a557a8
+
+### GPT (`codex`) — 星空塔罗龙娘 + 《像缎子一样光滑》
+
+https://github.com/user-attachments/assets/85dd214f-c430-450c-a367-649e87b35e30
+
+### DeepSeek (`deepseek` / `dsh`) — DSH 深海大肥鱼 2K 动画 + 原片配乐
+
+https://github.com/user-attachments/assets/b6f90ee4-7b51-4ac5-a918-e58b3a9f1178
+
+> 离线版演示视频同样保存在仓库目录 [ai-wallpaper/demos/](ai-wallpaper/demos/) 中。
 
 更多动画陆续加入。
 
